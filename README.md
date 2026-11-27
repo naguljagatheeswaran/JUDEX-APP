@@ -29,3 +29,15 @@ The test suite checks dataset splits, coverage of all 358 BNS sections and 24 co
 ## Data caution
 
 The expanded datasets are curated/synthetic development data intended for prototype evaluation. Passing these tests must not be interpreted as production or real-world legal accuracy.
+
+## Product safeguards and evaluation
+
+- Results use **evidence strength**, not a claim that a provision legally applies.
+- Ambiguous narratives are shown as uncertain rather than forced into a result.
+- A single narrative can surface up to three separately supported complaint leads for review.
+- The admin-only evaluation dashboard reports section top-1 and top-3 accuracy, precision, recall, uncertainty behaviour, category macro precision/recall/F1, and a category confusion matrix.
+- The evaluation is reproducible but remains limited to the bundled curated/synthetic held-out data. It is not a claim of field accuracy, legal validity, or safety for real cases.
+
+## Privacy
+
+Do not enter passwords, OTPs, complete financial account numbers, Aadhaar numbers, or other unnecessary personal identifiers. Feedback is stored locally in `data/judex_feedback.db` until an administrator reviews it.

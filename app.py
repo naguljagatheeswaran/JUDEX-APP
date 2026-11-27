@@ -6,6 +6,7 @@ import base64
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -18,7 +19,8 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 from judex.catalogue import OFFICIAL_BNS_URL, SECTION_BY_NUMBER, SECTIONS
 from judex.classifiers import CLASSIFIERS
 from judex.engine import JudexEngine
-from judex.feedback import FeedbackRepository
+from judex.evaluate import evaluate_categories, evaluate_sections
+from judex.feedback import AdminAuthRepository, FeedbackRepository
 from judex.matcher import BNSMatcher, Match
 
 if get_script_run_ctx() is None and __name__ == "__main__":
@@ -45,7 +47,7 @@ st.markdown(
     """
     <style>
       @import url('https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:wght@600;700;800&display=swap');
-      :root { --gold:#d7b35a; --gold2:#f1d88d; --blue:#285fc7; --text:#eef3ff; --muted:#a9b9d8; }
+      :root { --gold:#f1cf72; --gold2:#fff0b8; --blue:#4f87f5; --text:#f7f9ff; --muted:#c2cde2; }
       html, body, [class*="css"] { font-family:'DM Sans',sans-serif; }
       .stApp { background:transparent !important; color:var(--text); }
       [data-testid="stAppViewContainer"] { position:relative; background:transparent !important; }
@@ -58,11 +60,20 @@ st.markdown(
       [data-testid="stHeader"] { background:rgba(3,7,15,.18) !important; }
       [data-testid="stSidebar"] { background:linear-gradient(180deg, rgba(5,10,22,.92), rgba(6,12,27,.78)); backdrop-filter:blur(14px); border-right:1px solid rgba(122,160,245,.16); }
       [data-testid="stSidebar"] * { color:#dfe9ff; }
+      [data-testid="stSidebar"] { min-width:320px; }
+      .admin-portal { position:relative; overflow:hidden; padding:1.15rem 1.1rem; margin:-.35rem -.25rem 1rem; border:1px solid rgba(241,207,114,.34); border-radius:18px; background:linear-gradient(135deg,rgba(27,61,129,.52),rgba(9,18,36,.88)); box-shadow:0 16px 38px rgba(0,0,0,.26); }
+      .admin-portal::after { content:""; position:absolute; width:130px; height:130px; top:-72px; right:-50px; border-radius:50%; background:radial-gradient(circle,rgba(241,207,114,.28),transparent 68%); }
+      .admin-kicker { color:#f1cf72; font-family:'DM Mono',monospace; font-size:.64rem; letter-spacing:.14em; text-transform:uppercase; }
+      .admin-title { position:relative; z-index:1; color:#fff9e5; font-family:'Playfair Display',serif; font-size:1.65rem; font-weight:800; margin:.18rem 0; }
+      .admin-copy { position:relative; z-index:1; color:#c7d5f1; font-size:.78rem; line-height:1.45; }
+      .admin-record { padding:.18rem .1rem .55rem; border-bottom:1px solid rgba(130,160,225,.16); }
+      .admin-record:last-child { border-bottom:0; }
+      [data-testid="stSidebar"] [data-testid="stMetric"] { background:rgba(21,43,91,.45); }
       .block-container { max-width:1180px; padding-top:1.2rem; padding-bottom:4.5rem; }
       h1,h2,h3,p,label,span { font-family:'DM Sans',sans-serif; }
       .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.35rem; min-height:4rem; }
       .judex-brand { display:flex; align-items:center; gap:.9rem; }
-      .judex-mark { display:grid; place-items:center; width:3.2rem; height:3.2rem; border-radius:14px; background:linear-gradient(145deg,#3b76e2,#102f79); border:1px solid rgba(241,216,141,.68); box-shadow:0 8px 28px rgba(20,58,137,.35), inset 0 1px rgba(255,255,255,.14); color:#fff8de; font-size:1.6rem; }
+      .judex-mark { display:grid; place-items:center; width:3.35rem; height:3.35rem; border-radius:50% 50% 44% 44%; background:radial-gradient(circle at 32% 25%,#739cff,#2454b5 53%,#0b1e55); border:2px solid var(--gold); box-shadow:0 8px 28px rgba(20,58,137,.45), inset 0 1px rgba(255,255,255,.28); color:#fff8de; font-size:1.65rem; }
       .judex-name { color:#fcfbf6; font-family:'Playfair Display',serif; font-size:2.35rem; font-weight:800; line-height:1; }
       .judex-tagline { color:#9fb1d7; font-family:'DM Mono',monospace; font-size:.68rem; letter-spacing:.12em; margin-top:.34rem; text-transform:uppercase; }
       .brand-rule { width:54px; height:2px; margin-top:.55rem; background:linear-gradient(90deg,var(--gold),transparent); }
@@ -79,17 +90,20 @@ st.markdown(
       .workspace-label { color:#dce7ff; font-family:'DM Mono',monospace; font-size:.96rem; font-weight:800; letter-spacing:.13em; text-transform:uppercase; margin-bottom:.55rem; text-shadow:0 1px 10px rgba(0,0,0,.22); }
       [data-testid="stVerticalBlockBorderWrapper"] { background:linear-gradient(145deg,rgba(12,21,41,.75),rgba(5,10,21,.82)); border:1px solid rgba(113,150,224,.21) !important; border-radius:17px !important; box-shadow:0 14px 42px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.025); padding:.25rem; }
       [data-testid="stTextArea"] label { color:#dbe7ff; font-weight:700; font-size:.92rem; }
-      .stTextArea textarea { background:rgba(4,10,22,.78); border:1px solid #304a82; border-radius:14px; color:#f4f7ff; font-size:1rem; padding:1rem 1.05rem; line-height:1.55; box-shadow:inset 0 1px 10px rgba(0,0,0,.18); }
+      .stTextArea textarea { background:rgba(4,10,22,.88); border:1px solid #6483c6; border-radius:14px; color:#f4f7ff; font-size:1rem; padding:1rem 1.05rem; line-height:1.55; box-shadow:inset 0 1px 10px rgba(0,0,0,.18); }
       .classifier-primary { color:#f4e6b0; font-size:1.06rem; font-weight:800; letter-spacing:.01em; margin:.15rem 0 .8rem; }
       .stTextArea textarea::placeholder { color:#7e93b7; }
       .stTextArea textarea:focus { border-color:#6393ee; box-shadow:0 0 0 3px rgba(72,126,255,.16),0 8px 24px rgba(0,0,0,.16); }
       .stButton > button { background:linear-gradient(110deg,#143d93,#245fca); border:1px solid rgba(154,186,247,.14); border-radius:12px; box-shadow:0 10px 25px rgba(17,51,122,.32); color:white; font-weight:700; min-height:2.8rem; transition:all .18s ease; }
-      .stButton > button:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.40); color:white; }
+      .stButton > button:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.65); color:white; }
+      .stButton > button:focus-visible, .stTextArea textarea:focus-visible, [data-baseweb="select"]:focus-within { outline:3px solid #ffe18a !important; outline-offset:3px; }
+      .result-note { color:#dce8ff; line-height:1.55; font-size:.9rem; }
+      .allegation-card { border-left:3px solid var(--gold); padding:.75rem .9rem; background:rgba(16,36,81,.45); border-radius:0 12px 12px 0; margin:.45rem 0; }
       [data-testid="stMetric"] { background:linear-gradient(145deg,rgba(27,61,129,.23),rgba(9,18,36,.44)); border:1px solid rgba(114,151,232,.20); border-radius:12px; padding:.62rem .82rem; }
       [data-testid="stMetricLabel"] { color:#a7bbe6; font-size:.74rem; } [data-testid="stMetricValue"] { color:#f0d889; font-family:'DM Mono',monospace; font-size:1.25rem; }
       [data-testid="stExpander"] { border:1px solid rgba(108,143,214,.20); border-radius:14px; background:rgba(8,14,28,.48); }
       [data-testid="stAlert"] { border-radius:12px; } hr { border-color:rgba(121,149,203,.16) !important; }
-      @media (max-width:640px) { .block-container{padding-top:1rem;} .hero{padding:1.2rem;} .hero-title{font-size:1.65rem;} .judex-name{font-size:1.9rem;} }
+      @media (max-width:640px) { .block-container{padding:.8rem .75rem 3rem;} .hero{padding:1.2rem;} .hero-title{font-size:1.65rem;} .judex-name{font-size:1.9rem;} .stButton > button{min-height:3.15rem;font-size:1rem;} [data-testid="stMetric"]{margin-bottom:.5rem;} }
     </style>
     """.replace("__BG__", JUDEX_BG),
     unsafe_allow_html=True,
@@ -98,6 +112,22 @@ st.markdown(
 
 def get_repository() -> FeedbackRepository:
     return FeedbackRepository(DATABASE_PATH)
+
+
+def get_auth_repository() -> AdminAuthRepository:
+    return AdminAuthRepository(DATABASE_PATH)
+
+
+def configured_secret(name: str) -> str | None:
+    """Read local environment first, then Streamlit's deployment secrets."""
+    value = os.getenv(name)
+    if value:
+        return value
+    try:
+        configured = st.secrets.get(name)
+    except (AttributeError, FileNotFoundError):
+        return None
+    return str(configured) if configured else None
 
 
 @st.cache_resource(show_spinner=False)
@@ -148,10 +178,14 @@ def render_match(match: Match, rank: int) -> None:
             st.write(match.section.title)
             st.caption(match.section.category)
         with right:
-            st.metric("Model confidence", f"{match.confidence}%")
+            st.metric("Evidence strength", f"{match.confidence}%")
             st.progress(match.confidence)
         if match.matched_terms:
             st.caption("Matched terms: " + ", ".join(match.matched_terms))
+        st.markdown(
+            "<div class='result-note'>Evidence strength is a ranking signal, not the probability that a legal provision applies. Review the facts and the official text before relying on a result.</div>",
+            unsafe_allow_html=True,
+        )
 
 
 def render_candidate_comparison(results: list[Match]) -> None:
@@ -238,13 +272,69 @@ def render_classifier_graph(probabilities: dict[str, float]) -> None:
             "Classifier": list(probabilities),
             "Probability": [round(value * 100, 1) for value in probabilities.values()],
         }
-    ).sort_values("Probability", ascending=False)
+    ).sort_values("Probability", ascending=False).head(7)
     top = classifier_frame.iloc[0]
-    st.markdown("### Complaint classification")
+    st.markdown("### Complaint category signals")
     st.markdown(f"<div class='classifier-primary'>Primary classifier · {top['Classifier']} ({top['Probability']:.1f}%)</div>", unsafe_allow_html=True)
-    _royal_bar_chart(classifier_frame, "Classifier", "Probability", "Complaint category confidence")
+    _royal_bar_chart(classifier_frame, "Classifier", "Probability", "Top 7 category signals")
+    st.caption("Only the seven strongest categories are shown. These are routing signals, not legal findings.")
     with st.expander("View classifier scores"):
         st.dataframe(classifier_frame, hide_index=True, use_container_width=True)
+
+
+def render_related_allegations(analysis) -> None:
+    """Present a compact review list when one narrative has multiple signals."""
+    if len(analysis.related_allegations) < 2:
+        return
+    st.markdown("### Possible connected allegations")
+    st.caption("A single incident can raise several issues. These are separate leads to review, not confirmed offences.")
+    for item in analysis.related_allegations:
+        if item.match is None:
+            detail = "No distinct BNS lead could be separated from this narrative."
+        else:
+            detail = f"Possible lead: BNS Section {item.match.section.number} — {item.match.section.title}"
+        st.markdown(
+            f"<div class='allegation-card'><b>{item.category}</b> · {item.probability:.0%} category signal<br>{detail}</div>",
+            unsafe_allow_html=True,
+        )
+
+
+@st.cache_data(show_spinner=False)
+def evaluation_snapshot() -> tuple[object, dict[str, float], pd.DataFrame]:
+    """Run the reproducible report only when a reviewer requests it."""
+    section = evaluate_sections(ROOT / "tests" / "data" / "evaluation_cases.csv")
+    category, matrix = evaluate_categories(ROOT / "data" / "complaint_test.csv")
+    return section, category, matrix
+
+
+def render_evaluation_dashboard() -> None:
+    st.divider()
+    st.subheader("Model evaluation board")
+    st.caption(
+        "This board evaluates both the complaint-category classifier and the BNS section matcher "
+        "using held-out curated/synthetic data. It does not represent real-world legal accuracy."
+    )
+    if not st.button("Run evaluation report", key="run_evaluation"):
+        return
+    with st.spinner("Measuring held-out prototype data..."):
+        section, category, matrix = evaluation_snapshot()
+    st.markdown("**BNS section matcher**")
+    metrics = st.columns(4)
+    metrics[0].metric("Section top-1", f"{section.top_1_accuracy:.1%}")
+    metrics[1].metric("Section top-3", f"{section.top_3_accuracy:.1%}")
+    metrics[2].metric("Section precision", f"{section.precision:.1%}")
+    metrics[3].metric("Section recall", f"{section.recall:.1%}")
+    st.caption(
+        f"Uncertainty information — results marked uncertain: {section.uncertain_rate:.1%}; "
+        f"top result correct within uncertain cases: {section.uncertain_correct_rate:.1%}."
+    )
+    st.markdown("**Complaint-category model (macro average)**")
+    category_metrics = st.columns(3)
+    category_metrics[0].metric("Precision", f"{category['precision']:.1%}")
+    category_metrics[1].metric("Recall", f"{category['recall']:.1%}")
+    category_metrics[2].metric("F1", f"{category['f1']:.1%}")
+    with st.expander("View category confusion matrix"):
+        st.dataframe(matrix, use_container_width=True)
 
 
 def render_feedback(
@@ -292,19 +382,30 @@ def render_feedback(
         st.success("Thanks. Your feedback is awaiting admin review.")
 
 
-def render_admin(repository: FeedbackRepository) -> None:
-    st.subheader("Admin feedback review")
-    st.caption(
-        f"{repository.count_by_status('pending')} pending · "
-        f"{repository.count_by_status('approved')} approved training examples"
+def render_admin(repository: FeedbackRepository, auth: AdminAuthRepository, username: str) -> None:
+    pending_count = repository.count_by_status("pending")
+    approved_count = repository.count_by_status("approved")
+    st.markdown(
+        """
+        <div class='admin-portal'>
+          <div class='admin-kicker'>Secure review workspace</div>
+          <div class='admin-title'>Judex Control Room</div>
+          <div class='admin-copy'>Review feedback carefully before it influences future prototype training.</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
+    pending, approved = st.columns(2)
+    pending.metric("Awaiting review", pending_count)
+    approved.metric("Approved examples", approved_count)
+    st.caption("Every decision is recorded in the local audit log.")
     pending_rows = repository.pending()
     if not pending_rows:
-        st.info("No feedback is waiting for review.")
+        st.success("Review queue is clear. No feedback is waiting for review.")
         return
     for row in pending_rows:
         with st.container(border=True):
-            st.caption(f"Feedback #{row['id']} · {row['created_at']}")
+            st.caption(f"REVIEW ITEM #{row['id']} · RECEIVED {row['created_at']}")
             st.write(row["input_text"])
             suggested = (
                 f"Section {row['suggested_section']}"
@@ -324,9 +425,11 @@ def render_admin(repository: FeedbackRepository) -> None:
             approve, reject = st.columns(2)
             if approve.button("Approve for training", key=f"approve_{row['id']}"):
                 repository.set_status(row["id"], "approved")
+                auth.audit(username, "feedback_approved", f"feedback_id={row['id']}")
                 st.rerun()
             if reject.button("Reject", key=f"reject_{row['id']}"):
                 repository.set_status(row["id"], "rejected")
+                auth.audit(username, "feedback_rejected", f"feedback_id={row['id']}")
                 st.rerun()
 
 
@@ -336,7 +439,7 @@ with left:
         """
         <div class="topbar">
           <div class="judex-brand">
-            <div class="judex-mark">⚖</div>
+            <div class="judex-mark" aria-label="Judex legal guide">⚖</div>
             <div>
               <div class="judex-name">Judex</div>
               <div class="judex-tagline">BNS Section Discovery</div>
@@ -361,7 +464,7 @@ st.markdown(
     <section class="hero">
       <div class="eyebrow">Bharatiya Nyaya Sanhita · intelligent discovery</div>
       <div class="hero-title">Turn a complaint into a clearer legal starting point.</div>
-      <div class="hero-copy">Describe the incident in plain English. Judex analyses the language, identifies a complaint category, and ranks possible BNS sections for review.</div>
+      <div class="hero-copy">Describe the incident in plain English or simple Hinglish. Include what happened, who was involved, where/when it happened, money or property involved, and any threats or injuries.</div>
       <div class="stat-row">
         <span class="stat-chip"><b>{len(SECTIONS)}</b> BNS sections</span>
         <span class="stat-chip"><b>{len(CLASSIFIERS)}</b> complaint categories</span>
@@ -390,10 +493,12 @@ st.markdown(
 st.markdown('<div class="workspace-label">Describe the incident</div>', unsafe_allow_html=True)
 with st.container(border=True):
     input_text = st.text_area(
-        "Describe what happened in one or more English sentences",
-        placeholder="Example: Someone pretended to be my bank manager and took money from me.",
+        "Describe what happened",
+        placeholder="Example: Someone called claiming to be my bank manager, asked for my OTP, and money was transferred from my account. They then threatened me when I tried to complain.",
         height=140,
+        help="Avoid sharing Aadhaar numbers, bank account details, passwords, OTPs, addresses, or other sensitive identifiers.",
     )
+    st.caption("Tip: Write the actions, property or money involved, threats/force, and any online account or message. Do not include passwords, OTPs, or full account numbers.")
     analyse = st.button("Analyse complaint  →", type="primary", use_container_width=True)
     if analyse:
         if len(input_text.strip()) < 12:
@@ -402,35 +507,102 @@ with st.container(border=True):
             repository = get_repository()
             engine = build_engine(repository)
             analysis = engine.analyse(input_text)
-            results = analysis.section_matches
-            best = results[0] if results else None
-            render_classifier_graph(analysis.classifier_probabilities)
-            if not engine.matcher.is_confident(best, results[1] if len(results) > 1 else None):
-                st.info(
-                    "Judex could not confidently identify a supported BNS section from this "
-                    "description. Add facts such as the action, threats/force used, property, "
-                    "relationship, or injury."
-                )
-                if results:
-                    with st.expander("Show low-confidence possibilities"):
-                        for index, result in enumerate(results, start=1):
-                            render_match(result, index)
-            else:
-                st.success("Judex found the following possible BNS match(es).")
+            # Streamlit reruns on every button click. Retain the most recent
+            # completed analysis so feedback and the evaluation board continue
+            # to work after their own buttons trigger a rerun.
+            st.session_state["latest_analysis"] = analysis
+            st.session_state["latest_input_text"] = input_text
+
+
+analysis = st.session_state.get("latest_analysis")
+if analysis is not None:
+    results = analysis.section_matches
+    best = results[0] if results else None
+    render_classifier_graph(analysis.classifier_probabilities)
+    render_related_allegations(analysis)
+    matcher = build_engine(get_repository()).matcher
+    if not matcher.is_confident(best, results[1] if len(results) > 1 else None):
+        st.info(
+            "Judex could not confidently identify a supported BNS section from this "
+            "description. Add facts such as the action, threats/force used, property, "
+            "relationship, or injury."
+        )
+        if results:
+            with st.expander("Show low-confidence possibilities"):
                 for index, result in enumerate(results, start=1):
                     render_match(result, index)
-                render_candidate_comparison(results)
-                top_classifier = max(
-                    analysis.classifier_probabilities,
-                    key=analysis.classifier_probabilities.get,
-                )
-                render_feedback(repository, input_text, top_classifier, best.section.number)
+    else:
+        st.success("Judex found the following possible BNS match(es).")
+        for index, result in enumerate(results, start=1):
+            render_match(result, index)
+        render_candidate_comparison(results)
+        top_classifier = max(
+            analysis.classifier_probabilities,
+            key=analysis.classifier_probabilities.get,
+        )
+        render_feedback(
+            get_repository(),
+            st.session_state["latest_input_text"],
+            top_classifier,
+            best.section.number,
+        )
+    # Placed after both model outputs so users can clearly distinguish an
+    # individual prediction from the project-level evaluation.
+    render_evaluation_dashboard()
 
 with st.sidebar:
-    st.header("Judex admin")
-    configured_password = os.getenv("JUDEX_ADMIN_PASSWORD")
-    if not configured_password:
-        st.caption("Set `JUDEX_ADMIN_PASSWORD` to enable feedback review.")
-    elif st.text_input("Admin password", type="password") == configured_password:
-        render_admin(get_repository())
-    
+    st.markdown(
+        """
+        <div class='admin-portal'>
+          <div class='admin-kicker'>Protected access</div>
+          <div class='admin-title'>Admin Portal</div>
+          <div class='admin-copy'>Sign in to review feedback and protect the learning pipeline.</div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    auth = get_auth_repository()
+    bootstrap_password = configured_secret("JUDEX_ADMIN_PASSWORD")
+    bootstrap_username = configured_secret("JUDEX_ADMIN_USERNAME") or "admin0"
+    if bootstrap_password:
+        auth.bootstrap_admin(bootstrap_username, bootstrap_password)
+
+    expires_at = st.session_state.get("admin_session_expires_at", 0.0)
+    if expires_at <= time.time():
+        st.session_state.pop("admin_session_expires_at", None)
+        st.session_state.pop("admin_username", None)
+        st.session_state.pop("admin_role", None)
+
+    if st.session_state.get("admin_session_expires_at", 0.0) > time.time():
+        username = st.session_state["admin_username"]
+        st.success(f"Signed in as {username}")
+        st.caption("Your session refreshes while you remain active and expires after 30 minutes of inactivity.")
+        if st.button("Log out", use_container_width=True):
+            auth.audit(username, "logout")
+            st.session_state.pop("admin_session_expires_at", None)
+            st.session_state.pop("admin_username", None)
+            st.session_state.pop("admin_role", None)
+            st.rerun()
+        else:
+            st.session_state["admin_session_expires_at"] = time.time() + auth.SESSION_MINUTES * 60
+            render_admin(get_repository(), auth, username)
+    elif not auth.has_users():
+        st.caption(
+            "Set `JUDEX_ADMIN_PASSWORD` (and optionally `JUDEX_ADMIN_USERNAME`) once to create the first admin account."
+        )
+    else:
+        st.caption("Use the administrator credentials configured for this project.")
+        with st.form("admin_login_form"):
+            username = st.text_input("Admin username", value=bootstrap_username)
+            password = st.text_input("Admin password", type="password")
+            submitted = st.form_submit_button("Sign in", use_container_width=True)
+        if submitted:
+            authenticated, role, message = auth.authenticate(username, password)
+            if authenticated:
+                st.session_state["admin_session_expires_at"] = time.time() + auth.SESSION_MINUTES * 60
+                st.session_state["admin_username"] = username.strip().lower()
+                st.session_state["admin_role"] = role
+                st.rerun()
+            else:
+                st.error(message)
+

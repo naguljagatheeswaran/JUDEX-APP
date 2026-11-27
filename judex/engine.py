@@ -12,6 +12,19 @@ from judex.matcher import BNSMatcher, Match
 class Analysis:
     classifier_probabilities: dict[str, float]
     section_matches: list[Match]
+    related_allegations: tuple["RelatedAllegation", ...] = ()
+
+
+@dataclass(frozen=True)
+class RelatedAllegation:
+    """A separately supported complaint topic in a single narrative.
+
+    These are leads for review, not a conclusion that several offences apply.
+    """
+
+    category: str
+    probability: float
+    match: Match | None
 
 
 class JudexEngine:
@@ -35,4 +48,25 @@ class JudexEngine:
             classifier_probabilities=probabilities,
             classifier_sections=self.classifier_sections,
         )
-        return Analysis(probabilities, matches)
+        # A complaint can describe more than one allegation.  Keep only
+        # independently plausible topics, and use each as a routing hint to
+        # surface a separate section lead.  This avoids pretending there is
+        # one definitive provision while keeping the result compact.
+        ordered = sorted(probabilities.items(), key=lambda item: item[1], reverse=True)
+        top_probability = ordered[0][1] if ordered else 0.0
+        related: list[RelatedAllegation] = []
+        seen_sections: set[int] = set()
+        for category, probability in ordered:
+            if len(related) >= 3 or probability < max(0.12, top_probability * 0.42):
+                break
+            category_matches = self.matcher.rank(
+                text,
+                limit=3,
+                classifier_probabilities={category: 1.0},
+                classifier_sections=self.classifier_sections,
+            )
+            match = next((item for item in category_matches if item.section.number not in seen_sections), None)
+            if match:
+                seen_sections.add(match.section.number)
+            related.append(RelatedAllegation(category, probability, match))
+        return Analysis(probabilities, matches, tuple(related))
