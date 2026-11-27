@@ -341,7 +341,7 @@ def render_feedback(
     repository: FeedbackRepository,
     input_text: str,
     suggested_classifier: str,
-    suggested_section: int,
+    suggested_section: int | None,
 ) -> None:
     st.divider()
     st.subheader("Help Judex improve")
@@ -351,7 +351,8 @@ def render_feedback(
     classifier_options = {item.name: item.name for item in CLASSIFIERS}
     options = {f"Section {item.number} — {item.title}": item.number for item in SECTIONS}
     suggested_label = next(
-        label for label, number in options.items() if number == suggested_section
+        (label for label, number in options.items() if number == suggested_section),
+        next(iter(options)),
     )
     with st.form("feedback_form", clear_on_submit=True):
         st.markdown("**1. Complaint classifier**")
@@ -536,16 +537,18 @@ if analysis is not None:
         for index, result in enumerate(results, start=1):
             render_match(result, index)
         render_candidate_comparison(results)
-        top_classifier = max(
-            analysis.classifier_probabilities,
-            key=analysis.classifier_probabilities.get,
-        )
-        render_feedback(
-            get_repository(),
-            st.session_state["latest_input_text"],
-            top_classifier,
-            best.section.number,
-        )
+    # Feedback is valuable for both confident and uncertain analyses. Keeping
+    # it available in either case gives users a way to correct weak matches.
+    top_classifier = max(
+        analysis.classifier_probabilities,
+        key=analysis.classifier_probabilities.get,
+    )
+    render_feedback(
+        get_repository(),
+        st.session_state["latest_input_text"],
+        top_classifier,
+        best.section.number if best is not None else None,
+    )
     # Placed after both model outputs so users can clearly distinguish an
     # individual prediction from the project-level evaluation.
     render_evaluation_dashboard()
