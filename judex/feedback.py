@@ -6,6 +6,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -14,13 +15,15 @@ from pathlib import Path
 class FeedbackRepository:
     """Persist user feedback locally and expose approved records for training."""
 
+    _VALID_STATUSES = frozenset({"pending", "approved", "rejected"})
+
     def __init__(self, database_path: str | Path) -> None:
         self.database_path = Path(database_path)
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialise()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path)
+        connection = sqlite3.connect(self.database_path, timeout=10.0)
         connection.row_factory = sqlite3.Row
         return connection
 
@@ -88,14 +91,23 @@ class FeedbackRepository:
             )
 
     def pending(self) -> list[sqlite3.Row]:
+        return self.list_by_status("pending", limit=None)
+
+    def list_by_status(self, status: str, limit: int | None = 100) -> list[sqlite3.Row]:
+        """Return feedback records filtered by review status, newest first."""
+        if status not in self._VALID_STATUSES:
+            raise ValueError("status must be 'pending', 'approved', or 'rejected'")
+        query = "SELECT * FROM feedback WHERE status = ? ORDER BY id DESC"
+        params: tuple[object, ...] = (status,)
+        if limit is not None:
+            query += " LIMIT ?"
+            params = (status, max(1, int(limit)))
         with self._connect() as connection:
-            return connection.execute(
-                "SELECT * FROM feedback WHERE status = 'pending' ORDER BY id DESC"
-            ).fetchall()
+            return connection.execute(query, params).fetchall()
 
     def set_status(self, feedback_id: int, status: str) -> None:
-        if status not in {"approved", "rejected"}:
-            raise ValueError("status must be 'approved' or 'rejected'")
+        if status not in self._VALID_STATUSES:
+            raise ValueError("status must be 'pending', 'approved', or 'rejected'")
         with self._connect() as connection:
             connection.execute(
                 "UPDATE feedback SET status = ? WHERE id = ?", (status, feedback_id)
@@ -139,7 +151,10 @@ class AdminAuthRepository:
     SESSION_MINUTES = 30
     MAX_FAILED_ATTEMPTS = 5
     LOCKOUT_MINUTES = 15
+    MIN_PASSWORD_LENGTH = 8
     _PBKDF2_ITERATIONS = 600_000
+    _VALID_ROLES = frozenset({"admin", "reviewer"})
+    _USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,31}$")
 
     def __init__(self, database_path: str | Path) -> None:
         self.database_path = Path(database_path)
@@ -147,7 +162,7 @@ class AdminAuthRepository:
         self._initialise()
 
     def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path)
+        connection = sqlite3.connect(self.database_path, timeout=10.0)
         connection.row_factory = sqlite3.Row
         return connection
 
@@ -222,6 +237,27 @@ class AdminAuthRepository:
             )
         return True
 
+    def ensure_admin(self, username: str, password: str) -> bool:
+        """Create a named administrator if it does not already exist.
+
+        Multiple reviewers can be provisioned from deployment secrets without
+        replacing existing accounts or sharing a single login.
+        """
+        username = username.strip().lower()
+        if not username or not password:
+            return False
+        with self._connect() as connection:
+            existing = connection.execute(
+                "SELECT 1 FROM admin_users WHERE username = ?", (username,)
+            ).fetchone()
+            if existing:
+                return False
+            connection.execute(
+                "INSERT INTO admin_users (username, password_hash, role, created_at) VALUES (?, ?, 'admin', ?)",
+                (username, self._hash_password(password), self._now().isoformat()),
+            )
+        return True
+
     def bootstrap_admin_hash(self, username: str, password_hash: str) -> bool:
         """Create the first local admin from a pre-generated PBKDF2 hash.
 
@@ -268,6 +304,145 @@ class AdminAuthRepository:
         with self._connect() as connection:
             return connection.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone() is not None
 
+    def get_active_role(self, username: str) -> str | None:
+        """Return the account's role if it exists and is active, else None."""
+        normalized = username.strip().lower()
+        if not normalized:
+            return None
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT role, active FROM admin_users WHERE username = ?", (normalized,)
+            ).fetchone()
+        if not row or not row["active"]:
+            return None
+        return str(row["role"])
+
+    @classmethod
+    def validate_username(cls, username: str) -> str | None:
+        """Normalize and validate an account username; return None if invalid."""
+        normalized = username.strip().lower()
+        if not cls._USERNAME_RE.match(normalized):
+            return None
+        return normalized
+
+    @classmethod
+    def validate_password(cls, password: str) -> str | None:
+        """Return an error message if password does not meet minimum strength."""
+        if len(password) < cls.MIN_PASSWORD_LENGTH:
+            return f"Password must be at least {cls.MIN_PASSWORD_LENGTH} characters."
+        return None
+
+    def create_user(
+        self, username: str, password: str, role: str = "reviewer", actor: str | None = None
+    ) -> tuple[bool, str]:
+        """Create a new admin or reviewer account with input validation."""
+        normalized = self.validate_username(username)
+        if not normalized:
+            return False, "Username must be 2-32 characters (letters, digits, ., _, -)."
+        password_error = self.validate_password(password)
+        if password_error:
+            return False, password_error
+        if role not in self._VALID_ROLES:
+            return False, "Role must be 'admin' or 'reviewer'."
+        with self._connect() as connection:
+            existing = connection.execute(
+                "SELECT 1 FROM admin_users WHERE username = ?", (normalized,)
+            ).fetchone()
+            if existing:
+                return False, f"Account '{normalized}' already exists."
+            connection.execute(
+                "INSERT INTO admin_users (username, password_hash, role, active, created_at) VALUES (?, ?, ?, 1, ?)",
+                (normalized, self._hash_password(password), role, self._now().isoformat()),
+            )
+        if actor:
+            self.audit(actor, "user_created", f"username={normalized}, role={role}")
+        return True, f"Created {role} account '{normalized}'."
+
+    def list_users(self) -> list[sqlite3.Row]:
+        """Return all configured admin and reviewer accounts."""
+        with self._connect() as connection:
+            return connection.execute(
+                "SELECT username, role, active, created_at FROM admin_users ORDER BY created_at ASC"
+            ).fetchall()
+
+    def set_user_active(
+        self, username: str, active: bool, actor: str | None = None
+    ) -> tuple[bool, str]:
+        """Enable or disable an account while protecting the last active admin."""
+        normalized = username.strip().lower()
+        with self._connect() as connection:
+            target = connection.execute(
+                "SELECT role, active FROM admin_users WHERE username = ?", (normalized,)
+            ).fetchone()
+            if not target:
+                return False, "Account not found."
+            if not active and target["role"] == "admin" and target["active"]:
+                active_admins = connection.execute(
+                    "SELECT COUNT(*) AS count FROM admin_users WHERE role = 'admin' AND active = 1"
+                ).fetchone()["count"]
+                if active_admins <= 1:
+                    return False, "Cannot disable the last active administrator."
+            connection.execute(
+                "UPDATE admin_users SET active = ? WHERE username = ?",
+                (1 if active else 0, normalized),
+            )
+        state = "enabled" if active else "disabled"
+        if actor:
+            self.audit(actor, f"user_{state}", f"username={normalized}")
+        return True, f"Account '{normalized}' {state}."
+
+    def update_password(
+        self, username: str, new_password: str, actor: str | None = None
+    ) -> tuple[bool, str]:
+        """Update an existing account's password after checking minimum length."""
+        password_error = self.validate_password(new_password)
+        if password_error:
+            return False, password_error
+        normalized = username.strip().lower()
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE admin_users SET password_hash = ? WHERE username = ?",
+                (self._hash_password(new_password), normalized),
+            )
+            if cursor.rowcount == 0:
+                return False, "Account not found."
+        if actor:
+            self.audit(actor, "password_updated", f"username={normalized}")
+        return True, "Password updated."
+
+    def change_own_password(
+        self, username: str, current_password: str, new_password: str
+    ) -> tuple[bool, str]:
+        """Verify the current password and update it for a signed-in user."""
+        normalized = username.strip().lower()
+        if not current_password:
+            return False, "Enter your current password."
+        password_error = self.validate_password(new_password)
+        if password_error:
+            return False, password_error
+        with self._connect() as connection:
+            user = connection.execute(
+                "SELECT password_hash, active FROM admin_users WHERE username = ?", (normalized,)
+            ).fetchone()
+            if not user or not user["active"] or not self._verify_password(
+                current_password, user["password_hash"]
+            ):
+                return False, "Current password is incorrect."
+            connection.execute(
+                "UPDATE admin_users SET password_hash = ? WHERE username = ?",
+                (self._hash_password(new_password), normalized),
+            )
+        self.audit(normalized, "password_changed")
+        return True, "Your password has been updated."
+
+    def recent_audit_logs(self, limit: int = 50) -> list[sqlite3.Row]:
+        """Return the most recent security and review audit log records."""
+        with self._connect() as connection:
+            return connection.execute(
+                "SELECT id, username, action, details, created_at FROM admin_audit_log ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+
     def _failed_attempts(self, username: str) -> int:
         cutoff = (self._now() - timedelta(minutes=self.LOCKOUT_MINUTES)).isoformat()
         with self._connect() as connection:
@@ -287,8 +462,10 @@ class AdminAuthRepository:
 
     def authenticate(self, username: str, password: str) -> tuple[bool, str | None, str]:
         username = username.strip().lower()
+        if not username or not password:
+            return False, None, "Enter both username and password."
         if self._failed_attempts(username) >= self.MAX_FAILED_ATTEMPTS:
-            self.audit(username or "unknown", "login_rate_limited")
+            self.audit(username, "login_rate_limited")
             return False, None, "Too many failed attempts. Try again in 15 minutes."
         with self._connect() as connection:
             user = connection.execute(
@@ -297,10 +474,10 @@ class AdminAuthRepository:
             valid = bool(user and user["active"] and self._verify_password(password, user["password_hash"]))
             connection.execute(
                 "INSERT INTO admin_login_attempts (username, success, attempted_at) VALUES (?, ?, ?)",
-                (username or "unknown", int(valid), self._now().isoformat()),
+                (username, int(valid), self._now().isoformat()),
             )
         if valid:
             self.audit(username, "login_success")
             return True, str(user["role"]), ""
-        self.audit(username or "unknown", "login_failed")
+        self.audit(username, "login_failed")
         return False, None, "Invalid username or password."

@@ -3,17 +3,18 @@
 from __future__ import annotations
 
 import base64
+import csv
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
 
-import pandas as pd
-import csv
-import streamlit as st
 import matplotlib.pyplot as plt
+import pandas as pd
+import streamlit as st
 from matplotlib.ticker import MultipleLocator
+from streamlit.errors import StreamlitSecretNotFoundError
 from streamlit.runtime.scriptrunner import get_script_run_ctx
 
 from judex.catalogue import OFFICIAL_BNS_URL, SECTION_BY_NUMBER, SECTIONS
@@ -30,16 +31,21 @@ if get_script_run_ctx() is None and __name__ == "__main__":
 
 
 ROOT = Path(__file__).parent
-DATABASE_PATH = ROOT / "data" / "judex_feedback.db"
+DATABASE_PATH = Path(os.getenv("JUDEX_DB_PATH") or (ROOT / "data" / "judex_feedback.db"))
 CURATED_TRAINING_PATH = ROOT / "data" / "curated_training.csv"
 
 
-st.set_page_config(page_title="Judex | BNS Helper", page_icon="⚖️", layout="wide")
+st.set_page_config(
+    page_title="Judex | BNS Helper",
+    page_icon="⚖️",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
 
 BG_PATH = ROOT / "assets" / "judex_background.png"
 try:
     _bg_b64 = base64.b64encode(BG_PATH.read_bytes()).decode("ascii")
-    JUDEX_BG = f"url(\'data:image/png;base64,{_bg_b64}\')"
+    JUDEX_BG = f"url('data:image/png;base64,{_bg_b64}')"
 except OSError:
     JUDEX_BG = "none"
 
@@ -58,25 +64,16 @@ st.markdown(
       }
       [data-testid="stAppViewContainer"] > .main, [data-testid="stAppViewContainer"] .main { position:relative; z-index:1; background:transparent !important; }
       [data-testid="stHeader"] { background:rgba(3,7,15,.18) !important; }
-      [data-testid="stSidebar"] { background:linear-gradient(180deg, rgba(5,10,22,.92), rgba(6,12,27,.78)); backdrop-filter:blur(14px); border-right:1px solid rgba(122,160,245,.16); }
-      [data-testid="stSidebar"] * { color:#dfe9ff; }
-      [data-testid="stSidebar"] { min-width:320px; }
-      .admin-portal { position:relative; overflow:hidden; padding:1.15rem 1.1rem; margin:-.35rem -.25rem 1rem; border:1px solid rgba(241,207,114,.34); border-radius:18px; background:linear-gradient(135deg,rgba(27,61,129,.52),rgba(9,18,36,.88)); box-shadow:0 16px 38px rgba(0,0,0,.26); }
-      .admin-portal::after { content:""; position:absolute; width:130px; height:130px; top:-72px; right:-50px; border-radius:50%; background:radial-gradient(circle,rgba(241,207,114,.28),transparent 68%); }
-      .admin-kicker { color:#f1cf72; font-family:'DM Mono',monospace; font-size:.64rem; letter-spacing:.14em; text-transform:uppercase; }
-      .admin-title { position:relative; z-index:1; color:#fff9e5; font-family:'Playfair Display',serif; font-size:1.65rem; font-weight:800; margin:.18rem 0; }
-      .admin-copy { position:relative; z-index:1; color:#c7d5f1; font-size:.78rem; line-height:1.45; }
-      .admin-record { padding:.18rem .1rem .55rem; border-bottom:1px solid rgba(130,160,225,.16); }
-      .admin-record:last-child { border-bottom:0; }
-      [data-testid="stSidebar"] [data-testid="stMetric"] { background:rgba(21,43,91,.45); }
+      [data-testid="stSidebar"], [data-testid="collapsedControl"] { display:none !important; }
       .block-container { max-width:1180px; padding-top:1.2rem; padding-bottom:4.5rem; }
       h1,h2,h3,p,label,span { font-family:'DM Sans',sans-serif; }
-      .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.35rem; min-height:4rem; }
+
+      .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.15rem; min-height:3.8rem; }
       .judex-brand { display:flex; align-items:center; gap:.9rem; }
       .judex-mark { display:grid; place-items:center; width:3.35rem; height:3.35rem; border-radius:50% 50% 44% 44%; background:radial-gradient(circle at 32% 25%,#739cff,#2454b5 53%,#0b1e55); border:2px solid var(--gold); box-shadow:0 8px 28px rgba(20,58,137,.45), inset 0 1px rgba(255,255,255,.28); color:#fff8de; font-size:1.65rem; }
       .judex-name { color:#fcfbf6; font-family:'Playfair Display',serif; font-size:2.35rem; font-weight:800; line-height:1; }
       .judex-tagline { color:#9fb1d7; font-family:'DM Mono',monospace; font-size:.68rem; letter-spacing:.12em; margin-top:.34rem; text-transform:uppercase; }
-      .brand-rule { width:54px; height:2px; margin-top:.55rem; background:linear-gradient(90deg,var(--gold),transparent); }
+
       .hero { position:relative; overflow:hidden; margin-bottom:1rem; padding:1.55rem 1.65rem 1.4rem; border:1px solid rgba(215,179,90,.26); border-radius:22px; background:linear-gradient(135deg,rgba(13,26,55,.84),rgba(5,10,21,.74)); box-shadow:0 22px 65px rgba(0,0,0,.27), inset 0 1px rgba(255,255,255,.05); }
       .hero::after { content:""; position:absolute; width:240px; height:240px; right:-80px; top:-105px; border-radius:50%; background:radial-gradient(circle,rgba(211,176,85,.16),transparent 66%); }
       .eyebrow { color:#d8b85f; font-family:'DM Mono',monospace; text-transform:uppercase; font-size:.67rem; letter-spacing:.13em; margin-bottom:.48rem; }
@@ -85,25 +82,44 @@ st.markdown(
       .stat-row { display:flex; gap:.62rem; flex-wrap:wrap; margin-top:1rem; }
       .stat-chip { display:inline-flex; align-items:center; gap:.42rem; padding:.42rem .72rem; border:1px solid rgba(118,154,230,.22); border-radius:999px; background:rgba(16,36,81,.52); color:#dfe8fb; font-size:.74rem; }
       .stat-chip b { color:var(--gold2); font-weight:700; }
+
       .legal-warning { display:flex; align-items:flex-start; gap:.85rem; margin:0 0 1rem; padding:.88rem 1.04rem; border:1px solid rgba(212,168,74,.56); border-left:4px solid #d4a84a; border-radius:13px; background:linear-gradient(135deg,rgba(52,39,13,.88),rgba(10,18,37,.87)); color:#ece4c9; font-size:.84rem; line-height:1.5; box-shadow:0 10px 30px rgba(0,0,0,.2); }
       .legal-warning strong { color:#f2cb67; } .warning-icon { color:#f2cb67; font-size:1.25rem; }
       .workspace-label { color:#dce7ff; font-family:'DM Mono',monospace; font-size:.96rem; font-weight:800; letter-spacing:.13em; text-transform:uppercase; margin-bottom:.55rem; text-shadow:0 1px 10px rgba(0,0,0,.22); }
+
+      .admin-portal { position:relative; overflow:hidden; padding:1.45rem 1.6rem; margin:0 0 1.15rem; border:1px solid rgba(241,207,114,.36); border-radius:20px; background:linear-gradient(135deg,rgba(23,50,108,.78),rgba(8,16,33,.92)); box-shadow:0 18px 46px rgba(0,0,0,.32); }
+      .admin-portal::after { content:""; position:absolute; width:220px; height:220px; top:-105px; right:-65px; border-radius:50%; background:radial-gradient(circle,rgba(241,207,114,.22),transparent 68%); pointer-events:none; }
+      .admin-kicker { color:#f1cf72; font-family:'DM Mono',monospace; font-size:.68rem; letter-spacing:.14em; text-transform:uppercase; }
+      .admin-title { position:relative; z-index:1; color:#fff9e5; font-family:'Playfair Display',serif; font-size:1.95rem; font-weight:800; margin:.22rem 0 .35rem; }
+      .admin-copy { position:relative; z-index:1; color:#c7d5f1; font-size:.88rem; line-height:1.5; max-width:740px; }
+      .admin-meta { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; margin-top:.85rem; position:relative; z-index:1; }
+      .role-pill { display:inline-flex; align-items:center; gap:.35rem; padding:.3rem .7rem; border-radius:999px; border:1px solid rgba(241,207,114,.45); background:rgba(241,207,114,.14); color:#fff1c1; font-family:'DM Mono',monospace; font-size:.7rem; letter-spacing:.08em; text-transform:uppercase; }
+      .session-pill { display:inline-flex; align-items:center; padding:.3rem .7rem; border-radius:999px; border:1px solid rgba(118,154,230,.28); background:rgba(16,36,81,.55); color:#cfe0ff; font-size:.74rem; }
+
       [data-testid="stVerticalBlockBorderWrapper"] { background:linear-gradient(145deg,rgba(12,21,41,.75),rgba(5,10,21,.82)); border:1px solid rgba(113,150,224,.21) !important; border-radius:17px !important; box-shadow:0 14px 42px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.025); padding:.25rem; }
-      [data-testid="stTextArea"] label { color:#dbe7ff; font-weight:700; font-size:.92rem; }
-      .stTextArea textarea { background:rgba(4,10,22,.88); border:1px solid #6483c6; border-radius:14px; color:#f4f7ff; font-size:1rem; padding:1rem 1.05rem; line-height:1.55; box-shadow:inset 0 1px 10px rgba(0,0,0,.18); }
+      [data-testid="stTextArea"] label, [data-testid="stTextInput"] label { color:#dbe7ff; font-weight:600; font-size:.9rem; }
+      .stTextArea textarea, .stTextInput input { background:rgba(4,10,22,.88); border:1px solid #6483c6; border-radius:12px; color:#f4f7ff; }
+      .stTextArea textarea { font-size:1rem; padding:1rem 1.05rem; line-height:1.55; box-shadow:inset 0 1px 10px rgba(0,0,0,.18); }
       .classifier-primary { color:#f4e6b0; font-size:1.06rem; font-weight:800; letter-spacing:.01em; margin:.15rem 0 .8rem; }
-      .stTextArea textarea::placeholder { color:#7e93b7; }
-      .stTextArea textarea:focus { border-color:#6393ee; box-shadow:0 0 0 3px rgba(72,126,255,.16),0 8px 24px rgba(0,0,0,.16); }
-      .stButton > button { background:linear-gradient(110deg,#143d93,#245fca); border:1px solid rgba(154,186,247,.14); border-radius:12px; box-shadow:0 10px 25px rgba(17,51,122,.32); color:white; font-weight:700; min-height:2.8rem; transition:all .18s ease; }
-      .stButton > button:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.65); color:white; }
+      .stTextArea textarea::placeholder, .stTextInput input::placeholder { color:#7e93b7; }
+      .stTextArea textarea:focus, .stTextInput input:focus { border-color:#6393ee; box-shadow:0 0 0 3px rgba(72,126,255,.16),0 8px 24px rgba(0,0,0,.16); }
+
+      .stButton > button, [data-testid="stPopover"] > button { background:linear-gradient(110deg,#143d93,#245fca); border:1px solid rgba(154,186,247,.20); border-radius:12px; box-shadow:0 10px 25px rgba(17,51,122,.32); color:white; font-weight:700; min-height:2.75rem; transition:all .18s ease; }
+      .stButton > button:hover, [data-testid="stPopover"] > button:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.65); color:white; }
       .stButton > button:focus-visible, .stTextArea textarea:focus-visible, [data-baseweb="select"]:focus-within { outline:3px solid #ffe18a !important; outline-offset:3px; }
+
+      [data-testid="stTabs"] [role="tablist"] { gap:.45rem; border-bottom:1px solid rgba(121,149,203,.2); padding-bottom:.35rem; }
+      [data-testid="stTabs"] [role="tab"] { border-radius:10px; padding:.45rem .9rem; color:#c6d5f2; font-weight:600; }
+      [data-testid="stTabs"] [aria-selected="true"] { background:rgba(36,95,202,.28); color:#fff4cc !important; border:1px solid rgba(241,207,114,.35); }
+
+      [data-testid="stDialog"] [role="dialog"] { background:linear-gradient(155deg,#0c1730,#060c1a); border:1px solid rgba(241,207,114,.32); border-radius:18px; color:#f4f7ff; }
       .result-note { color:#dce8ff; line-height:1.55; font-size:.9rem; }
       .allegation-card { border-left:3px solid var(--gold); padding:.75rem .9rem; background:rgba(16,36,81,.45); border-radius:0 12px 12px 0; margin:.45rem 0; }
       [data-testid="stMetric"] { background:linear-gradient(145deg,rgba(27,61,129,.23),rgba(9,18,36,.44)); border:1px solid rgba(114,151,232,.20); border-radius:12px; padding:.62rem .82rem; }
       [data-testid="stMetricLabel"] { color:#a7bbe6; font-size:.74rem; } [data-testid="stMetricValue"] { color:#f0d889; font-family:'DM Mono',monospace; font-size:1.25rem; }
       [data-testid="stExpander"] { border:1px solid rgba(108,143,214,.20); border-radius:14px; background:rgba(8,14,28,.48); }
       [data-testid="stAlert"] { border-radius:12px; } hr { border-color:rgba(121,149,203,.16) !important; }
-      @media (max-width:640px) { .block-container{padding:.8rem .75rem 3rem;} .hero{padding:1.2rem;} .hero-title{font-size:1.65rem;} .judex-name{font-size:1.9rem;} .stButton > button{min-height:3.15rem;font-size:1rem;} [data-testid="stMetric"]{margin-bottom:.5rem;} }
+      @media (max-width:640px) { .block-container{padding:.8rem .75rem 3rem;} .hero{padding:1.2rem;} .hero-title{font-size:1.65rem;} .judex-name{font-size:1.9rem;} .stButton > button{min-height:3rem;font-size:.96rem;} [data-testid="stMetric"]{margin-bottom:.5rem;} }
     </style>
     """.replace("__BG__", JUDEX_BG),
     unsafe_allow_html=True,
@@ -125,9 +141,60 @@ def configured_secret(name: str) -> str | None:
         return value
     try:
         configured = st.secrets.get(name)
-    except (AttributeError, FileNotFoundError):
+    except (AttributeError, FileNotFoundError, KeyError, StreamlitSecretNotFoundError):
         return None
     return str(configured) if configured else None
+
+
+def bootstrap_configured_admins(auth: AdminAuthRepository) -> None:
+    """Provision configured admins from env or deployment secrets once per session."""
+    if st.session_state.get("_admins_bootstrapped"):
+        return
+    primary_username = configured_secret("JUDEX_ADMIN_USERNAME") or "admin0"
+    primary_password = configured_secret("JUDEX_ADMIN_PASSWORD")
+    primary_hash = configured_secret("JUDEX_ADMIN_PASSWORD_HASH")
+    if primary_hash:
+        auth.configure_admin_hash(primary_username, primary_hash)
+    elif primary_password:
+        auth.ensure_admin(primary_username, primary_password)
+
+    second_username = configured_secret("JUDEX_SECOND_ADMIN_USERNAME")
+    second_password = configured_secret("JUDEX_SECOND_ADMIN_PASSWORD")
+    if second_username and second_password:
+        auth.ensure_admin(second_username, second_password)
+    st.session_state["_admins_bootstrapped"] = True
+
+
+def _clear_admin_session() -> None:
+    for key in ("admin_session_expires_at", "admin_username", "admin_role"):
+        st.session_state.pop(key, None)
+    st.session_state["view_mode"] = "analyser"
+
+
+def _start_admin_session(username: str, role: str | None) -> None:
+    st.session_state["admin_session_expires_at"] = (
+        time.time() + AdminAuthRepository.SESSION_MINUTES * 60
+    )
+    st.session_state["admin_username"] = username.strip().lower()
+    st.session_state["admin_role"] = role or "reviewer"
+    st.session_state["view_mode"] = "admin"
+
+
+def _active_admin_session(auth: AdminAuthRepository) -> tuple[str, str] | None:
+    expires_at = st.session_state.get("admin_session_expires_at", 0.0)
+    username = st.session_state.get("admin_username")
+    if not username or expires_at <= time.time():
+        if username:
+            _clear_admin_session()
+            st.session_state["_session_expired_notice"] = True
+        return None
+    live_role = auth.get_active_role(str(username))
+    if live_role is None:
+        _clear_admin_session()
+        return None
+    st.session_state["admin_role"] = live_role
+    st.session_state["admin_session_expires_at"] = time.time() + auth.SESSION_MINUTES * 60
+    return str(username), live_role
 
 
 @st.cache_resource(show_spinner=False)
@@ -308,7 +375,6 @@ def evaluation_snapshot() -> tuple[object, dict[str, float], pd.DataFrame]:
 
 
 def render_evaluation_dashboard() -> None:
-    st.divider()
     st.subheader("Model evaluation board")
     st.caption(
         "This board evaluates both the complaint-category classifier and the BNS section matcher "
@@ -383,61 +449,274 @@ def render_feedback(
         st.success("Thanks. Your feedback is awaiting admin review.")
 
 
-def render_admin(repository: FeedbackRepository, auth: AdminAuthRepository, username: str) -> None:
+@st.dialog("Judex Admin Portal")
+def open_admin_login_dialog() -> None:
+    """Modal login or first-time setup accessible directly from the website."""
+    auth = get_auth_repository()
+    if not auth.has_users():
+        st.info(
+            "No administrator account exists yet on this deployment. "
+            "Create the initial admin account below to enable feedback review."
+        )
+        with st.form("first_admin_setup"):
+            username = st.text_input("Admin username", placeholder="e.g. admin")
+            password = st.text_input(
+                "Password", type="password", help="At least 8 characters."
+            )
+            confirm = st.text_input("Confirm password", type="password")
+            submitted = st.form_submit_button(
+                "Create Admin & Sign In", type="primary", use_container_width=True
+            )
+        if submitted:
+            normalized = auth.validate_username(username)
+            password_error = auth.validate_password(password)
+            if not normalized:
+                st.error("Username must be 2-32 characters (letters, digits, ., _, -).")
+            elif password_error:
+                st.error(password_error)
+            elif password != confirm:
+                st.error("Passwords do not match.")
+            elif auth.bootstrap_admin(normalized, password):
+                auth.audit(normalized, "admin_bootstrapped")
+                _start_admin_session(normalized, "admin")
+                st.rerun()
+            else:
+                st.error("An admin account already exists. Please sign in instead.")
+        return
+
+    st.caption("Sign in with your administrator or reviewer account.")
+    with st.form("admin_login_form"):
+        username = st.text_input("Username", placeholder="Enter username")
+        password = st.text_input("Password", type="password", placeholder="Enter password")
+        submitted = st.form_submit_button("Sign in", type="primary", use_container_width=True)
+    if submitted:
+        authenticated, role, message = auth.authenticate(username, password)
+        if authenticated:
+            _start_admin_session(username, role)
+            st.rerun()
+        else:
+            st.error(message)
+
+
+def _render_feedback_card(
+    row,
+    repository: FeedbackRepository,
+    auth: AdminAuthRepository,
+    username: str,
+    actions: tuple[tuple[str, str, str], ...],
+    key_prefix: str,
+) -> None:
+    """Render one feedback review card with configurable status transition buttons."""
+    with st.container(border=True):
+        st.caption(f"ITEM #{row['id']} · STATUS {row['status'].upper()} · RECEIVED {row['created_at']}")
+        st.write(row["input_text"])
+        suggested = (
+            f"Section {row['suggested_section']}"
+            if row["suggested_section"] is not None
+            else "No suggested section"
+        )
+        selected = SECTION_BY_NUMBER.get(row["selected_section"])
+        selected_text = (
+            f"Section {selected.number} — {selected.title}"
+            if selected is not None
+            else f"Section {row['selected_section']}"
+        )
+        st.caption(
+            f"User verdict: {row['verdict']} · Suggested: {suggested} · Selected: {selected_text}"
+        )
+        st.caption(
+            f"Classifier: {row['suggested_classifier'] or '—'} → "
+            f"{row['selected_classifier'] or '—'} ({row['classifier_verdict'] or '—'})"
+        )
+        cols = st.columns(len(actions))
+        for col, (label, target_status, audit_action) in zip(cols, actions):
+            if col.button(label, key=f"{key_prefix}_{target_status}_{row['id']}", use_container_width=True):
+                repository.set_status(row["id"], target_status)
+                auth.audit(username, audit_action, f"feedback_id={row['id']}")
+                st.rerun()
+
+
+def render_admin_workspace(
+    repository: FeedbackRepository, auth: AdminAuthRepository, username: str, role: str
+) -> None:
+    """Dedicated full-width Control Room separated from the public analyser UI."""
     pending_count = repository.count_by_status("pending")
     approved_count = repository.count_by_status("approved")
+    rejected_count = repository.count_by_status("rejected")
+    users = auth.list_users()
+
     st.markdown(
-        """
+        f"""
         <div class='admin-portal'>
-          <div class='admin-kicker'>Secure review workspace</div>
+          <div class='admin-kicker'>Protected workspace</div>
           <div class='admin-title'>Judex Control Room</div>
-          <div class='admin-copy'>Review feedback carefully before it influences future prototype training.</div>
+          <div class='admin-copy'>Review submitted feedback, inspect held-out model evaluation, and manage reviewer access without interfering with the public complaint analyser.</div>
+          <div class='admin-meta'>
+            <span class='role-pill'>{role} · {username}</span>
+            <span class='session-pill'>Inactivity timeout: {auth.SESSION_MINUTES} min</span>
+          </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
-    pending, approved = st.columns(2)
-    pending.metric("Awaiting review", pending_count)
-    approved.metric("Approved examples", approved_count)
-    st.caption("Every decision is recorded in the local audit log.")
-    pending_rows = repository.pending()
-    if not pending_rows:
-        st.success("Review queue is clear. No feedback is waiting for review.")
-        return
-    for row in pending_rows:
-        with st.container(border=True):
-            st.caption(f"REVIEW ITEM #{row['id']} · RECEIVED {row['created_at']}")
-            st.write(row["input_text"])
-            suggested = (
-                f"Section {row['suggested_section']}"
-                if row["suggested_section"] is not None
-                else "No suggested section"
+
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("Awaiting review", pending_count)
+    m2.metric("Approved examples", approved_count)
+    m3.metric("Rejected", rejected_count)
+    m4.metric("Team accounts", len(users))
+
+    tab_queue, tab_history, tab_eval, tab_team = st.tabs(
+        [
+            f"Review Queue ({pending_count})",
+            "Reviewed History",
+            "Model Evaluation",
+            "Team & Security",
+        ]
+    )
+
+    with tab_queue:
+        pending_rows = repository.pending()
+        if not pending_rows:
+            st.success("Review queue is clear. No feedback is waiting for review.")
+        else:
+            for row in pending_rows:
+                _render_feedback_card(
+                    row,
+                    repository,
+                    auth,
+                    username,
+                    actions=(
+                        ("Approve for training", "approved", "feedback_approved"),
+                        ("Reject", "rejected", "feedback_rejected"),
+                    ),
+                    key_prefix="queue",
+                )
+
+    with tab_history:
+        filter_status = st.radio(
+            "Filter history",
+            ("approved", "rejected"),
+            format_func=lambda s: "Approved for training" if s == "approved" else "Rejected",
+            horizontal=True,
+        )
+        history_rows = repository.list_by_status(filter_status, limit=100)
+        if not history_rows:
+            st.info(f"No {filter_status} feedback records yet.")
+        else:
+            next_actions = (
+                (
+                    ("Move to pending", "pending", "feedback_requeued"),
+                    ("Reject", "rejected", "feedback_rejected"),
+                )
+                if filter_status == "approved"
+                else (
+                    ("Approve for training", "approved", "feedback_approved"),
+                    ("Move to pending", "pending", "feedback_requeued"),
+                )
             )
-            selected = SECTION_BY_NUMBER.get(row["selected_section"])
-            st.caption(
-                f"User verdict: {row['verdict']} · Suggested: {suggested} · "
-                f"Selected: Section {selected.number} — {selected.title}"
+            for row in history_rows:
+                _render_feedback_card(
+                    row,
+                    repository,
+                    auth,
+                    username,
+                    actions=next_actions,
+                    key_prefix=f"hist_{filter_status}",
+                )
+
+    with tab_eval:
+        render_evaluation_dashboard()
+
+    with tab_team:
+        left_col, right_col = st.columns(2)
+        with left_col:
+            st.subheader("Change my password")
+            with st.form("change_own_password_form", clear_on_submit=True):
+                current_pw = st.text_input("Current password", type="password")
+                new_pw = st.text_input(
+                    "New password", type="password", help="At least 8 characters."
+                )
+                confirm_pw = st.text_input("Confirm new password", type="password")
+                pw_submit = st.form_submit_button("Update password", use_container_width=True)
+            if pw_submit:
+                if new_pw != confirm_pw:
+                    st.error("New passwords do not match.")
+                else:
+                    ok, msg = auth.change_own_password(username, current_pw, new_pw)
+                    if ok:
+                        st.success(msg)
+                    else:
+                        st.error(msg)
+
+        with right_col:
+            st.subheader("Account directory")
+            if role != "admin":
+                st.info("Only full administrators can create or disable team accounts.")
+            else:
+                with st.form("create_user_form", clear_on_submit=True):
+                    new_user = st.text_input("New username", placeholder="e.g. reviewer1")
+                    new_role = st.selectbox("Role", ("reviewer", "admin"))
+                    temp_pw = st.text_input(
+                        "Initial password", type="password", help="At least 8 characters."
+                    )
+                    create_submit = st.form_submit_button("Create account", use_container_width=True)
+                if create_submit:
+                    ok, msg = auth.create_user(new_user, temp_pw, role=new_role, actor=username)
+                    if ok:
+                        st.success(msg)
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+        st.divider()
+        st.subheader("Registered accounts")
+        for account in users:
+            acc_name = account["username"]
+            is_active = bool(account["active"])
+            c1, c2, c3, c4 = st.columns([2.2, 1.2, 1.2, 1.4])
+            c1.write(f"**{acc_name}**" + (" _(you)_" if acc_name == username else ""))
+            c2.caption(account["role"].upper())
+            c3.caption("Active" if is_active else "Disabled")
+            if role == "admin" and acc_name != username:
+                btn_label = "Disable" if is_active else "Enable"
+                if c4.button(btn_label, key=f"toggle_user_{acc_name}", use_container_width=True):
+                    ok, msg = auth.set_user_active(acc_name, not is_active, actor=username)
+                    if ok:
+                        st.rerun()
+                    else:
+                        st.error(msg)
+
+        st.divider()
+        st.subheader("Recent security & review audit log")
+        logs = auth.recent_audit_logs(limit=50)
+        if logs:
+            st.dataframe(
+                pd.DataFrame([dict(entry) for entry in logs]),
+                hide_index=True,
+                use_container_width=True,
             )
-            st.caption(
-                f"Classifier: {row['suggested_classifier'] or '—'} → "
-                f"{row['selected_classifier'] or '—'} "
-                f"({row['classifier_verdict'] or '—'})"
-            )
-            approve, reject = st.columns(2)
-            if approve.button("Approve for training", key=f"approve_{row['id']}"):
-                repository.set_status(row["id"], "approved")
-                auth.audit(username, "feedback_approved", f"feedback_id={row['id']}")
-                st.rerun()
-            if reject.button("Reject", key=f"reject_{row['id']}"):
-                repository.set_status(row["id"], "rejected")
-                auth.audit(username, "feedback_rejected", f"feedback_id={row['id']}")
-                st.rerun()
+        else:
+            st.caption("No audit events recorded yet.")
 
 
-left, right = st.columns([7, 1])
-with left:
-    st.markdown(
-        """
+def render_about_popover() -> None:
+    with st.popover("About", use_container_width=True):
+        st.caption("How Judex learns")
+        st.write(
+            "Judex combines weighted keywords, text similarity, and a small ML "
+            "classifier trained only on admin-approved feedback."
+        )
+        st.caption(f"Catalogue: {len(SECTIONS)} BNS sections · curated complaint training enabled.")
+        st.markdown(f"[Official BNS source]({OFFICIAL_BNS_URL})")
+
+
+def render_topbar(
+    repository: FeedbackRepository,
+    auth: AdminAuthRepository,
+    session: tuple[str, str] | None,
+) -> None:
+    brand_html = """
         <div class="topbar">
           <div class="judex-brand">
             <div class="judex-mark" aria-label="Judex legal guide">⚖</div>
@@ -447,165 +726,141 @@ with left:
             </div>
           </div>
         </div>
+    """
+    if session is None:
+        left, mid, right = st.columns([6.6, 1.1, 1.6])
+        with left:
+            st.markdown(brand_html, unsafe_allow_html=True)
+        with mid:
+            render_about_popover()
+        with right:
+            if st.button("Admin Login", key="open_admin_login", use_container_width=True):
+                open_admin_login_dialog()
+        return
+
+    username, _ = session
+    pending_count = repository.count_by_status("pending")
+    in_admin = st.session_state.get("view_mode") == "admin"
+    left, nav_col, about_col, logout_col = st.columns([5.3, 2.0, 1.0, 1.1])
+    with left:
+        st.markdown(brand_html, unsafe_allow_html=True)
+    with nav_col:
+        toggle_label = "← Complaint Analyser" if in_admin else f"Control Room ({pending_count})"
+        if st.button(toggle_label, key="toggle_workspace_view", use_container_width=True):
+            st.session_state["view_mode"] = "analyser" if in_admin else "admin"
+            st.rerun()
+    with about_col:
+        render_about_popover()
+    with logout_col:
+        if st.button("Log out", key="topbar_logout", use_container_width=True):
+            auth.audit(username, "logout")
+            _clear_admin_session()
+            st.rerun()
+
+
+def render_analyser_workspace(repository: FeedbackRepository) -> None:
+    st.markdown(
+        f"""
+        <section class="hero">
+          <div class="eyebrow">Bharatiya Nyaya Sanhita · intelligent discovery</div>
+          <div class="hero-title">Turn a complaint into a clearer legal starting point.</div>
+          <div class="hero-copy">Describe the incident in plain English or simple Hinglish. Include what happened, who was involved, where/when it happened, money or property involved, and any threats or injuries.</div>
+          <div class="stat-row">
+            <span class="stat-chip"><b>{len(SECTIONS)}</b> BNS sections</span>
+            <span class="stat-chip"><b>{len(CLASSIFIERS)}</b> complaint categories</span>
+            <span class="stat-chip"><b>AI-assisted</b> classification</span>
+          </div>
+        </section>
         """,
         unsafe_allow_html=True,
     )
-with right:
-    with st.popover("About"):
-        st.caption("How Judex learns")
-        st.write(
-            "Judex combines weighted keywords, text similarity, and a small ML "
-            "classifier trained only on admin-approved feedback."
-        )
-        st.caption(f"Catalogue: {len(SECTIONS)} BNS sections · curated complaint training enabled.")
-        st.markdown(f"[Official BNS source]({OFFICIAL_BNS_URL})")
 
-st.markdown(
-    f"""
-    <section class="hero">
-      <div class="eyebrow">Bharatiya Nyaya Sanhita · intelligent discovery</div>
-      <div class="hero-title">Turn a complaint into a clearer legal starting point.</div>
-      <div class="hero-copy">Describe the incident in plain English or simple Hinglish. Include what happened, who was involved, where/when it happened, money or property involved, and any threats or injuries.</div>
-      <div class="stat-row">
-        <span class="stat-chip"><b>{len(SECTIONS)}</b> BNS sections</span>
-        <span class="stat-chip"><b>{len(CLASSIFIERS)}</b> complaint categories</span>
-        <span class="stat-chip"><b>AI-assisted</b> classification</span>
-      </div>
-    </section>
-    """,
-    unsafe_allow_html=True,
-)
-
-st.markdown(
-    """
-    <div class="legal-warning">
-      <div class="warning-icon">⚠</div>
-      <div>
-        <strong>Important legal notice</strong><br>
-        Judex is a classification and information helper only. It is not a substitute for a lawyer
-        and does not provide a definitive determination of which Bharatiya Nyaya Sanhita (BNS)
-        provision applies. Please consult a qualified legal professional for legal advice.
-      </div>
-    </div>
-    """,
-    unsafe_allow_html=True,
-)
-
-st.markdown('<div class="workspace-label">Describe the incident</div>', unsafe_allow_html=True)
-with st.container(border=True):
-    input_text = st.text_area(
-        "Describe what happened",
-        placeholder="Example: Someone called claiming to be my bank manager, asked for my OTP, and money was transferred from my account. They then threatened me when I tried to complain.",
-        height=140,
-        help="Avoid sharing Aadhaar numbers, bank account details, passwords, OTPs, addresses, or other sensitive identifiers.",
-    )
-    st.caption("Tip: Write the actions, property or money involved, threats/force, and any online account or message. Do not include passwords, OTPs, or full account numbers.")
-    analyse = st.button("Analyse complaint  →", type="primary", use_container_width=True)
-    if analyse:
-        if len(input_text.strip()) < 12:
-            st.error("Please enter a little more detail (at least 12 characters).")
-        else:
-            repository = get_repository()
-            engine = build_engine(repository)
-            analysis = engine.analyse(input_text)
-            # Streamlit reruns on every button click. Retain the most recent
-            # completed analysis so feedback and the evaluation board continue
-            # to work after their own buttons trigger a rerun.
-            st.session_state["latest_analysis"] = analysis
-            st.session_state["latest_input_text"] = input_text
-
-
-analysis = st.session_state.get("latest_analysis")
-if analysis is not None:
-    results = analysis.section_matches
-    best = results[0] if results else None
-    render_classifier_graph(analysis.classifier_probabilities)
-    render_related_allegations(analysis)
-    matcher = build_engine(get_repository()).matcher
-    if not matcher.is_confident(best, results[1] if len(results) > 1 else None):
-        st.info(
-            "Judex could not confidently identify a supported BNS section from this "
-            "description. Add facts such as the action, threats/force used, property, "
-            "relationship, or injury."
-        )
-        if results:
-            with st.expander("Show low-confidence possibilities"):
-                for index, result in enumerate(results, start=1):
-                    render_match(result, index)
-    else:
-        st.success("Judex found the following possible BNS match(es).")
-        for index, result in enumerate(results, start=1):
-            render_match(result, index)
-        render_candidate_comparison(results)
-    # Feedback is valuable for both confident and uncertain analyses. Keeping
-    # it available in either case gives users a way to correct weak matches.
-    top_classifier = max(
-        analysis.classifier_probabilities,
-        key=analysis.classifier_probabilities.get,
-    )
-    render_feedback(
-        get_repository(),
-        st.session_state["latest_input_text"],
-        top_classifier,
-        best.section.number if best is not None else None,
-    )
-    # Placed after both model outputs so users can clearly distinguish an
-    # individual prediction from the project-level evaluation.
-    render_evaluation_dashboard()
-
-with st.sidebar:
     st.markdown(
         """
-        <div class='admin-portal'>
-          <div class='admin-kicker'>Protected access</div>
-          <div class='admin-title'>Admin Portal</div>
-          <div class='admin-copy'>Sign in to review feedback and protect the learning pipeline.</div>
+        <div class="legal-warning">
+          <div class="warning-icon">⚠</div>
+          <div>
+            <strong>Important legal notice</strong><br>
+            Judex is a classification and information helper only. It is not a substitute for a lawyer
+            and does not provide a definitive determination of which Bharatiya Nyaya Sanhita (BNS)
+            provision applies. Please consult a qualified legal professional for legal advice.
+          </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
-    auth = get_auth_repository()
-    bootstrap_password = configured_secret("JUDEX_ADMIN_PASSWORD")
-    bootstrap_username = configured_secret("JUDEX_ADMIN_USERNAME") or "admin0"
-    if bootstrap_password:
-        auth.bootstrap_admin(bootstrap_username, bootstrap_password)
 
-    expires_at = st.session_state.get("admin_session_expires_at", 0.0)
-    if expires_at <= time.time():
-        st.session_state.pop("admin_session_expires_at", None)
-        st.session_state.pop("admin_username", None)
-        st.session_state.pop("admin_role", None)
-
-    if st.session_state.get("admin_session_expires_at", 0.0) > time.time():
-        username = st.session_state["admin_username"]
-        st.success(f"Signed in as {username}")
-        st.caption("Your session refreshes while you remain active and expires after 30 minutes of inactivity.")
-        if st.button("Log out", use_container_width=True):
-            auth.audit(username, "logout")
-            st.session_state.pop("admin_session_expires_at", None)
-            st.session_state.pop("admin_username", None)
-            st.session_state.pop("admin_role", None)
-            st.rerun()
-        else:
-            st.session_state["admin_session_expires_at"] = time.time() + auth.SESSION_MINUTES * 60
-            render_admin(get_repository(), auth, username)
-    elif not auth.has_users():
-        st.caption(
-            "Set `JUDEX_ADMIN_PASSWORD` (and optionally `JUDEX_ADMIN_USERNAME`) once to create the first admin account."
+    st.markdown('<div class="workspace-label">Describe the incident</div>', unsafe_allow_html=True)
+    with st.container(border=True):
+        input_text = st.text_area(
+            "Describe what happened",
+            placeholder="Example: Someone called claiming to be my bank manager, asked for my OTP, and money was transferred from my account. They then threatened me when I tried to complain.",
+            height=140,
+            help="Avoid sharing Aadhaar numbers, bank account details, passwords, OTPs, addresses, or other sensitive identifiers.",
         )
-    else:
-        st.caption("Use the administrator credentials configured for this project.")
-        with st.form("admin_login_form"):
-            username = st.text_input("Admin username", value=bootstrap_username)
-            password = st.text_input("Admin password", type="password")
-            submitted = st.form_submit_button("Sign in", use_container_width=True)
-        if submitted:
-            authenticated, role, message = auth.authenticate(username, password)
-            if authenticated:
-                st.session_state["admin_session_expires_at"] = time.time() + auth.SESSION_MINUTES * 60
-                st.session_state["admin_username"] = username.strip().lower()
-                st.session_state["admin_role"] = role
-                st.rerun()
+        st.caption(
+            "Tip: Write the actions, property or money involved, threats/force, and any online account or message. Do not include passwords, OTPs, or full account numbers."
+        )
+        analyse = st.button("Analyse complaint  →", type="primary", use_container_width=True)
+        if analyse:
+            if len(input_text.strip()) < 12:
+                st.error("Please enter a little more detail (at least 12 characters).")
             else:
-                st.error(message)
+                engine = build_engine(repository)
+                analysis = engine.analyse(input_text)
+                st.session_state["latest_analysis"] = analysis
+                st.session_state["latest_input_text"] = input_text
 
+    analysis = st.session_state.get("latest_analysis")
+    if analysis is not None:
+        results = analysis.section_matches
+        best = results[0] if results else None
+        render_classifier_graph(analysis.classifier_probabilities)
+        render_related_allegations(analysis)
+        matcher = build_engine(repository).matcher
+        if not matcher.is_confident(best, results[1] if len(results) > 1 else None):
+            st.info(
+                "Judex could not confidently identify a supported BNS section from this "
+                "description. Add facts such as the action, threats/force used, property, "
+                "relationship, or injury."
+            )
+            if results:
+                with st.expander("Show low-confidence possibilities"):
+                    for index, result in enumerate(results, start=1):
+                        render_match(result, index)
+        else:
+            st.success("Judex found the following possible BNS match(es).")
+            for index, result in enumerate(results, start=1):
+                render_match(result, index)
+            render_candidate_comparison(results)
+        top_classifier = max(
+            analysis.classifier_probabilities,
+            key=analysis.classifier_probabilities.get,
+        )
+        render_feedback(
+            repository,
+            st.session_state["latest_input_text"],
+            top_classifier,
+            best.section.number if best is not None else None,
+        )
+
+
+def main() -> None:
+    repository = get_repository()
+    auth = get_auth_repository()
+    bootstrap_configured_admins(auth)
+
+    session = _active_admin_session(auth)
+    if st.session_state.pop("_session_expired_notice", False):
+        st.warning("Your admin session expired after inactivity. Sign in again to continue.")
+
+    render_topbar(repository, auth, session)
+
+    if session is not None and st.session_state.get("view_mode") == "admin":
+        username, role = session
+        render_admin_workspace(repository, auth, username, role)
+    else:
+        render_analyser_workspace(repository)
+
+
+main()

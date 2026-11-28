@@ -1,0 +1,186 @@
+"""Tests for Judex admin authentication, feedback queue, and separated UI."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+
+from streamlit.testing.v1 import AppTest
+
+from judex.feedback import AdminAuthRepository, FeedbackRepository
+
+
+def test_bootstrap_and_authenticate_flow(tmp_path: Path) -> None:
+    db = tmp_path / "judex.db"
+    auth = AdminAuthRepository(db)
+    assert not auth.has_users()
+
+    assert auth.bootstrap_admin("Admin0", "strongpass123")
+    assert auth.has_users()
+    assert not auth.bootstrap_admin("other", "anotherpass123")
+
+    ok, role, msg = auth.authenticate("admin0", "strongpass123")
+    assert ok and role == "admin" and msg == ""
+
+    ok_bad, role_bad, msg_bad = auth.authenticate("admin0", "wrongpass")
+    assert not ok_bad and role_bad is None and "Invalid" in msg_bad
+
+
+def test_create_user_validation_and_roles(tmp_path: Path) -> None:
+    auth = AdminAuthRepository(tmp_path / "judex.db")
+    auth.bootstrap_admin("leadadmin", "leadpass123")
+
+    assert not auth.create_user("a", "validpass123", role="reviewer", actor="leadadmin")[0]
+    assert not auth.create_user("reviewer1", "short", role="reviewer", actor="leadadmin")[0]
+    assert not auth.create_user("reviewer1", "validpass123", role="superuser", actor="leadadmin")[0]
+
+    ok, _ = auth.create_user("reviewer1", "validpass123", role="reviewer", actor="leadadmin")
+    assert ok
+    assert not auth.create_user("reviewer1", "validpass123", role="reviewer", actor="leadadmin")[0]
+
+    auth_ok, role, _ = auth.authenticate("reviewer1", "validpass123")
+    assert auth_ok and role == "reviewer"
+
+
+def test_rate_limiting_and_audit_log(tmp_path: Path) -> None:
+    auth = AdminAuthRepository(tmp_path / "judex.db")
+    auth.bootstrap_admin("admin0", "correctpass123")
+
+    for _ in range(auth.MAX_FAILED_ATTEMPTS):
+        ok, _, _ = auth.authenticate("admin0", "wrong")
+        assert not ok
+
+    locked, _, msg = auth.authenticate("admin0", "correctpass123")
+    assert not locked
+    assert "Too many failed attempts" in msg
+
+    actions = [row["action"] for row in auth.recent_audit_logs(limit=20)]
+    assert "login_rate_limited" in actions
+    assert "login_failed" in actions
+
+
+def test_set_user_active_protects_last_admin(tmp_path: Path) -> None:
+    auth = AdminAuthRepository(tmp_path / "judex.db")
+    auth.bootstrap_admin("admin0", "correctpass123")
+    auth.create_user("rev1", "reviewerpass1", role="reviewer", actor="admin0")
+
+    ok_disable_rev, _ = auth.set_user_active("rev1", False, actor="admin0")
+    assert ok_disable_rev
+    assert auth.get_active_role("rev1") is None
+    assert not auth.authenticate("rev1", "reviewerpass1")[0]
+
+    ok_disable_last_admin, err = auth.set_user_active("admin0", False, actor="admin0")
+    assert not ok_disable_last_admin
+    assert "last active administrator" in err
+
+
+def test_change_own_password(tmp_path: Path) -> None:
+    auth = AdminAuthRepository(tmp_path / "judex.db")
+    auth.bootstrap_admin("admin0", "oldpassword1")
+
+    ok_bad, _ = auth.change_own_password("admin0", "wrongcurrent", "newpassword1")
+    assert not ok_bad
+
+    ok_short, _ = auth.change_own_password("admin0", "oldpassword1", "123")
+    assert not ok_short
+
+    ok_good, _ = auth.change_own_password("admin0", "oldpassword1", "newpassword1")
+    assert ok_good
+    assert not auth.authenticate("admin0", "oldpassword1")[0]
+    assert auth.authenticate("admin0", "newpassword1")[0]
+
+
+def test_feedback_queue_and_history_transitions(tmp_path: Path) -> None:
+    repo = FeedbackRepository(tmp_path / "judex.db")
+    repo.submit(
+        input_text="Someone stole my phone from my pocket on the bus",
+        suggested_section=303,
+        selected_section=303,
+        verdict="correct",
+        suggested_classifier="Theft & snatching",
+        selected_classifier="Theft & snatching",
+        classifier_verdict="correct",
+    )
+    pending = repo.pending()
+    assert len(pending) == 1
+    item_id = pending[0]["id"]
+
+    repo.set_status(item_id, "approved")
+    assert repo.count_by_status("pending") == 0
+    assert len(repo.list_by_status("approved")) == 1
+    assert len(repo.approved_training_examples()) == 1
+
+    repo.set_status(item_id, "pending")
+    assert repo.count_by_status("pending") == 1
+    assert len(repo.approved_training_examples()) == 0
+
+
+def test_app_website_login_dialog_and_view_separation(tmp_path: Path, monkeypatch) -> None:
+    db_path = tmp_path / "test_app.db"
+    monkeypatch.setenv("JUDEX_DB_PATH", str(db_path))
+    auth = AdminAuthRepository(db_path)
+    auth.create_user("webadmin", "webadmin1234", role="admin")
+
+    at = AppTest.from_file("app.py", default_timeout=20)
+    at.run()
+    assert not at.exception
+    assert len(at.sidebar) == 0
+    assert "Admin Login" in [btn.label for btn in at.button]
+    assert len(at.text_area) == 1
+
+    # Clicking Admin Login opens the website sign-in dialog with blank username.
+    next(btn for btn in at.button if btn.label == "Admin Login").click().run()
+    assert not at.exception
+    username_input = next(ti for ti in at.text_input if ti.label == "Username")
+    assert username_input.value == ""
+    assert "Sign in" in [btn.label for btn in at.button]
+
+    # Simulate the authenticated Control Room session and verify view separation.
+    at.session_state["admin_username"] = "webadmin"
+    at.session_state["admin_role"] = "admin"
+    at.session_state["admin_session_expires_at"] = time.time() + 1800
+    at.session_state["view_mode"] = "admin"
+    at.run()
+
+    assert not at.exception
+    assert len(at.sidebar) == 0
+    # Public complaint text area is hidden in Control Room mode so the UIs do not clash.
+    assert len(at.text_area) == 0
+    assert "← Complaint Analyser" in [btn.label for btn in at.button]
+    assert "Log out" in [btn.label for btn in at.button]
+
+    # Switch back to Complaint Analyser while staying signed in.
+    next(btn for btn in at.button if btn.label == "← Complaint Analyser").click().run()
+    assert not at.exception
+    assert len(at.text_area) == 1
+    assert "Control Room (0)" in [btn.label for btn in at.button]
+
+    # Log out returns to public state.
+    next(btn for btn in at.button if btn.label == "Log out").click().run()
+    assert not at.exception
+    assert "Admin Login" in [btn.label for btn in at.button]
+
+
+def test_app_first_time_setup_without_secrets(tmp_path: Path, monkeypatch) -> None:
+    db_path = tmp_path / "fresh_deploy.db"
+    monkeypatch.setenv("JUDEX_DB_PATH", str(db_path))
+    monkeypatch.delenv("JUDEX_ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("JUDEX_ADMIN_USERNAME", raising=False)
+    monkeypatch.delenv("JUDEX_ADMIN_PASSWORD_HASH", raising=False)
+    monkeypatch.delenv("JUDEX_SECOND_ADMIN_PASSWORD", raising=False)
+    monkeypatch.delenv("JUDEX_SECOND_ADMIN_USERNAME", raising=False)
+    # Simulate a deployed website with no .streamlit/secrets.toml file.
+    import streamlit as st
+    monkeypatch.setattr(st, "secrets", {})
+
+    at = AppTest.from_file("app.py", default_timeout=20)
+    at.run()
+    assert not at.exception
+    next(btn for btn in at.button if btn.label == "Admin Login").click().run()
+    assert not at.exception
+
+    labels = [ti.label for ti in at.text_input]
+    assert "Admin username" in labels
+    assert "Password" in labels
+    assert "Confirm password" in labels
+    assert "Create Admin & Sign In" in [btn.label for btn in at.button]
