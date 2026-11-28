@@ -164,11 +164,18 @@ def test_app_website_login_dialog_and_view_separation(tmp_path: Path, monkeypatc
 def test_app_first_time_setup_without_secrets(tmp_path: Path, monkeypatch) -> None:
     db_path = tmp_path / "fresh_deploy.db"
     monkeypatch.setenv("JUDEX_DB_PATH", str(db_path))
-    monkeypatch.delenv("JUDEX_ADMIN_PASSWORD", raising=False)
-    monkeypatch.delenv("JUDEX_ADMIN_USERNAME", raising=False)
-    monkeypatch.delenv("JUDEX_ADMIN_PASSWORD_HASH", raising=False)
-    monkeypatch.delenv("JUDEX_SECOND_ADMIN_PASSWORD", raising=False)
-    monkeypatch.delenv("JUDEX_SECOND_ADMIN_USERNAME", raising=False)
+    for key in (
+        "JUDEX_ADMIN_PASSWORD",
+        "JUDEX_ADMIN_USERNAME",
+        "JUDEX_ADMIN_PASSWORD_HASH",
+        "JUDEX_SECOND_ADMIN_PASSWORD",
+        "JUDEX_SECOND_ADMIN_USERNAME",
+        "JUDEX_THIRD_ADMIN_PASSWORD",
+        "JUDEX_THIRD_ADMIN_USERNAME",
+        "JUDEX_FOURTH_ADMIN_PASSWORD",
+        "JUDEX_FOURTH_ADMIN_USERNAME",
+    ):
+        monkeypatch.delenv(key, raising=False)
     # Simulate a deployed website with no .streamlit/secrets.toml file.
     import streamlit as st
     monkeypatch.setattr(st, "secrets", {})
@@ -184,3 +191,27 @@ def test_app_first_time_setup_without_secrets(tmp_path: Path, monkeypatch) -> No
     assert "Password" in labels
     assert "Confirm password" in labels
     assert "Create Admin & Sign In" in [btn.label for btn in at.button]
+
+
+def test_app_bootstraps_additional_configured_admins(tmp_path: Path, monkeypatch) -> None:
+    db_path = tmp_path / "multi_admins.db"
+    monkeypatch.setenv("JUDEX_DB_PATH", str(db_path))
+    monkeypatch.setenv("JUDEX_ADMIN_USERNAME", "admin0")
+    monkeypatch.setenv("JUDEX_ADMIN_PASSWORD", "sharedpass123")
+    monkeypatch.setenv("JUDEX_SECOND_ADMIN_USERNAME", "admin1")
+    monkeypatch.setenv("JUDEX_SECOND_ADMIN_PASSWORD", "sharedpass123")
+    monkeypatch.setenv("JUDEX_THIRD_ADMIN_USERNAME", "admin2")
+    monkeypatch.setenv("JUDEX_THIRD_ADMIN_PASSWORD", "sharedpass123")
+    monkeypatch.setenv("JUDEX_FOURTH_ADMIN_USERNAME", "admin3")
+    monkeypatch.setenv("JUDEX_FOURTH_ADMIN_PASSWORD", "sharedpass123")
+
+    at = AppTest.from_file("app.py", default_timeout=20)
+    at.run()
+    assert not at.exception
+
+    auth = AdminAuthRepository(db_path)
+    usernames = {row["username"] for row in auth.list_users()}
+    assert {"admin0", "admin1", "admin2", "admin3"}.issubset(usernames)
+    for user in ("admin0", "admin1", "admin2", "admin3"):
+        ok, role, _ = auth.authenticate(user, "sharedpass123")
+        assert ok and role == "admin"

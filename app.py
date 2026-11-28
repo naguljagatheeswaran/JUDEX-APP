@@ -158,10 +158,11 @@ def bootstrap_configured_admins(auth: AdminAuthRepository) -> None:
     elif primary_password:
         auth.ensure_admin(primary_username, primary_password)
 
-    second_username = configured_secret("JUDEX_SECOND_ADMIN_USERNAME")
-    second_password = configured_secret("JUDEX_SECOND_ADMIN_PASSWORD")
-    if second_username and second_password:
-        auth.ensure_admin(second_username, second_password)
+    for ordinal in ("SECOND", "THIRD", "FOURTH"):
+        username = configured_secret(f"JUDEX_{ordinal}_ADMIN_USERNAME")
+        password = configured_secret(f"JUDEX_{ordinal}_ADMIN_PASSWORD")
+        if username and password:
+            auth.ensure_admin(username, password)
     st.session_state["_admins_bootstrapped"] = True
 
 
