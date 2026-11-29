@@ -12,6 +12,50 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 
+#: The single account with the highest authority in every Judex deployment.
+SUPERADMIN_USERNAME = "admin0"
+
+#: Named leadership accounts. ``role`` is the highest role each account may
+#: hold, so the hierarchy cannot be altered through the admin panel itself.
+ADMIN_DIRECTORY: dict[str, dict[str, str]] = {
+    "admin0": {"display_name": "J Nagul", "role": "superadmin"},
+    "admin1": {"display_name": "Navneet Padmaraj", "role": "admin"},
+    "admin2": {"display_name": "Akash Jain", "role": "admin"},
+    "admin3": {"display_name": "Kabir Gupta", "role": "admin"},
+}
+NAMED_ADMINS = ADMIN_DIRECTORY
+
+ROLE_RANK = {"reviewer": 1, "admin": 2, "superadmin": 3}
+
+
+def _normalise_username(username: str) -> str:
+    return (username or "").strip().lower()
+
+
+def admin_profile(username: str) -> dict[str, str] | None:
+    """Return the configured leadership profile for ``username``, if any."""
+    profile = ADMIN_DIRECTORY.get(_normalise_username(username))
+    return dict(profile) if profile else None
+
+
+def admin_display_name(username: str) -> str:
+    """Return a human-readable name for an account, falling back to its id."""
+    profile = admin_profile(username)
+    return profile["display_name"] if profile else _normalise_username(username)
+
+
+def is_superadmin(username: str, role: str | None = None) -> bool:
+    """True only for the canonical highest-authority account."""
+    if role is not None and role != "superadmin":
+        return False
+    return _normalise_username(username) == SUPERADMIN_USERNAME
+
+
+def role_at_least(role: str | None, required: str) -> bool:
+    """Compare authority levels using the reviewer/admin/superadmin ladder."""
+    return ROLE_RANK.get(role or "", 0) >= ROLE_RANK.get(required, 99)
+
+
 class FeedbackRepository:
     """Persist user feedback locally and expose approved records for training."""
 
@@ -113,6 +157,152 @@ class FeedbackRepository:
                 "UPDATE feedback SET status = ? WHERE id = ?", (status, feedback_id)
             )
 
+    def update_and_approve(
+        self,
+        feedback_id: int,
+        selected_section: int,
+        selected_classifier: str | None = None,
+    ) -> None:
+        """Update the target section/classifier and approve the feedback record."""
+        with self._connect() as connection:
+            if selected_classifier is not None:
+                connection.execute(
+                    "UPDATE feedback SET selected_section = ?, selected_classifier = ?, status = 'approved' WHERE id = ?",
+                    (selected_section, selected_classifier, feedback_id),
+                )
+            else:
+                connection.execute(
+                    "UPDATE feedback SET selected_section = ?, status = 'approved' WHERE id = ?",
+                    (selected_section, feedback_id),
+                )
+
+    def bulk_set_status(self, feedback_ids: list[int], status: str) -> int:
+        """Update status for multiple feedback records at once."""
+        if status not in self._VALID_STATUSES:
+            raise ValueError("status must be 'pending', 'approved', or 'rejected'")
+        if not feedback_ids:
+            return 0
+        placeholders = ",".join("?" for _ in feedback_ids)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                f"UPDATE feedback SET status = ? WHERE id IN ({placeholders})",
+                (status, *feedback_ids),
+            )
+            return int(cursor.rowcount)
+
+    def delete_by_status(self, status: str) -> int:
+        """Permanently delete feedback records with the given status."""
+        if status not in self._VALID_STATUSES:
+            raise ValueError("status must be 'pending', 'approved', or 'rejected'")
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM feedback WHERE status = ?", (status,)
+            )
+            return int(cursor.rowcount)
+
+    def all_records(self, limit: int = 500) -> list[sqlite3.Row]:
+        """Return all feedback records newest first for analytics and export."""
+        with self._connect() as connection:
+            return connection.execute(
+                "SELECT * FROM feedback ORDER BY id DESC LIMIT ?", (max(1, int(limit)),)
+            ).fetchall()
+
+    def search(
+        self, query: str, status: str | None = None, limit: int = 100
+    ) -> list[sqlite3.Row]:
+        """Find feedback by narrative text or classifier label, newest first."""
+        term = (query or "").strip()
+        clauses: list[str] = []
+        params: list[object] = []
+        if term:
+            # Escape LIKE wildcards so a literal '%' or '_' stays literal.
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            like = f"%{escaped}%"
+            clauses.append(
+                "(input_text LIKE ? ESCAPE '\\' OR COALESCE(suggested_classifier, '') LIKE ? ESCAPE '\\' "
+                "OR COALESCE(selected_classifier, '') LIKE ? ESCAPE '\\')"
+            )
+            params.extend((like, like, like))
+        if status is not None:
+            if status not in self._VALID_STATUSES:
+                raise ValueError("status must be 'pending', 'approved', or 'rejected'")
+            clauses.append("status = ?")
+            params.append(status)
+        query_sql = "SELECT * FROM feedback"
+        if clauses:
+            query_sql += " WHERE " + " AND ".join(clauses)
+        query_sql += " ORDER BY id DESC LIMIT ?"
+        params.append(max(1, int(limit)))
+        with self._connect() as connection:
+            return connection.execute(query_sql, params).fetchall()
+
+    def status_summary(self) -> dict[str, int]:
+        """Return counts for every review status (missing statuses count as 0)."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT status, COUNT(*) AS count FROM feedback GROUP BY status"
+            ).fetchall()
+        summary = {status: 0 for status in sorted(self._VALID_STATUSES)}
+        for row in rows:
+            summary[str(row["status"])] = int(row["count"])
+        return summary
+
+    def verdict_breakdown(self) -> list[tuple[str, int]]:
+        """Return how often users marked the BNS suggestion correct/incorrect."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT verdict, COUNT(*) AS count FROM feedback GROUP BY verdict ORDER BY count DESC"
+            ).fetchall()
+        return [(str(row["verdict"]), int(row["count"])) for row in rows]
+
+    def activity_by_day(self, days: int = 14) -> list[tuple[str, int]]:
+        """Return a continuous daily feedback series for dashboard charts."""
+        span = max(1, int(days))
+        today = datetime.now(timezone.utc).date()
+        start = today - timedelta(days=span - 1)
+        with self._connect() as connection:
+            rows = connection.execute(
+                """SELECT substr(created_at, 1, 10) AS day, COUNT(*) AS count
+                   FROM feedback WHERE created_at >= ? GROUP BY day ORDER BY day""",
+                (start.isoformat(),),
+            ).fetchall()
+        counts = {str(row["day"]): int(row["count"]) for row in rows}
+        return [
+            ((start + timedelta(days=offset)).isoformat(), counts.get((start + timedelta(days=offset)).isoformat(), 0))
+            for offset in range(span)
+        ]
+
+    def breakdown(
+        self, column: str, status: str | None = "approved", limit: int = 8
+    ) -> list[tuple[str, int]]:
+        """Top values for a feedback column, used by the insights dashboard."""
+        if column not in {"selected_section", "selected_classifier", "verdict"}:
+            raise ValueError("unsupported breakdown column")
+        sql = f"SELECT {column} AS label, COUNT(*) AS count FROM feedback"
+        params: list[object] = []
+        if status is not None:
+            if status not in self._VALID_STATUSES:
+                raise ValueError("status must be 'pending', 'approved', or 'rejected'")
+            sql += " WHERE status = ?"
+            params.append(status)
+        sql += " GROUP BY label ORDER BY count DESC, label ASC LIMIT ?"
+        params.append(max(1, int(limit)))
+        with self._connect() as connection:
+            rows = connection.execute(sql, params).fetchall()
+        return [(str(row["label"]), int(row["count"])) for row in rows]
+
+    def delete_by_ids(self, feedback_ids: list[int]) -> int:
+        """Permanently delete selected feedback records (highest authority only)."""
+        ids = [int(value) for value in feedback_ids]
+        if not ids:
+            return 0
+        placeholders = ",".join("?" for _ in ids)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                f"DELETE FROM feedback WHERE id IN ({placeholders})", ids
+            )
+            return int(cursor.rowcount)
+
     def approved_training_examples(self) -> list[tuple[str, int]]:
         with self._connect() as connection:
             rows = connection.execute(
@@ -153,7 +343,7 @@ class AdminAuthRepository:
     LOCKOUT_MINUTES = 15
     MIN_PASSWORD_LENGTH = 8
     _PBKDF2_ITERATIONS = 600_000
-    _VALID_ROLES = frozenset({"admin", "reviewer"})
+    _VALID_ROLES = frozenset({"superadmin", "admin", "reviewer"})
     _USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,31}$")
 
     def __init__(self, database_path: str | Path) -> None:
@@ -173,8 +363,9 @@ class AdminAuthRepository:
                 CREATE TABLE IF NOT EXISTS admin_users (
                     username TEXT PRIMARY KEY,
                     password_hash TEXT NOT NULL,
-                    role TEXT NOT NULL CHECK (role IN ('admin', 'reviewer')),
+                    role TEXT NOT NULL CHECK (role IN ('superadmin', 'admin', 'reviewer')),
                     active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+                    display_name TEXT,
                     created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS admin_login_attempts (
@@ -190,8 +381,38 @@ class AdminAuthRepository:
                     details TEXT,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS admin_meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                );
                 """
             )
+            schema_row = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name='admin_users'"
+            ).fetchone()
+            cols = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(admin_users)").fetchall()
+            }
+            if "display_name" not in cols:
+                connection.execute("ALTER TABLE admin_users ADD COLUMN display_name TEXT")
+            if schema_row and "'superadmin'" not in (schema_row["sql"] or ""):
+                connection.executescript(
+                    """
+                    CREATE TABLE admin_users_new (
+                        username TEXT PRIMARY KEY,
+                        password_hash TEXT NOT NULL,
+                        role TEXT NOT NULL CHECK (role IN ('superadmin', 'admin', 'reviewer')),
+                        active INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0, 1)),
+                        display_name TEXT,
+                        created_at TEXT NOT NULL
+                    );
+                    INSERT INTO admin_users_new (username, password_hash, role, active, display_name, created_at)
+                    SELECT username, password_hash, role, active, display_name, created_at FROM admin_users;
+                    DROP TABLE admin_users;
+                    ALTER TABLE admin_users_new RENAME TO admin_users;
+                    """
+                )
 
     @staticmethod
     def _now() -> datetime:
@@ -222,30 +443,65 @@ class AdminAuthRepository:
         except (ValueError, TypeError):
             return False
 
+    @staticmethod
+    def _profile_for(username: str) -> dict[str, str] | None:
+        return admin_profile(username)
+
+    @classmethod
+    def _resolve_role(cls, username: str, role: str | None) -> str | None:
+        """Resolve a role without allowing anyone but admin0 to be superadmin."""
+        normalized = _normalise_username(username)
+        requested = role or "admin"
+        if requested not in cls._VALID_ROLES:
+            return None
+        if normalized == SUPERADMIN_USERNAME:
+            return "superadmin"
+        if requested == "superadmin":
+            return None
+        return requested
+
     def bootstrap_admin(self, username: str, password: str) -> bool:
         """Create the first local admin from environment configuration once."""
-        username = username.strip().lower()
-        if not username or not password:
+        username = _normalise_username(username)
+        role = self._resolve_role(username, "admin")
+        if not username or not password or role is None:
             return False
+        profile = self._profile_for(username)
         with self._connect() as connection:
             existing = connection.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone()
             if existing:
                 return False
             connection.execute(
-                "INSERT INTO admin_users (username, password_hash, role, created_at) VALUES (?, ?, 'admin', ?)",
-                (username, self._hash_password(password), self._now().isoformat()),
+                """INSERT INTO admin_users (username, password_hash, role, display_name, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    username,
+                    self._hash_password(password),
+                    role,
+                    profile["display_name"] if profile else None,
+                    self._now().isoformat(),
+                ),
             )
         return True
 
-    def ensure_admin(self, username: str, password: str) -> bool:
+    def ensure_admin(
+        self,
+        username: str,
+        password: str,
+        role: str | None = None,
+        display_name: str | None = None,
+    ) -> bool:
         """Create a named administrator if it does not already exist.
 
         Multiple reviewers can be provisioned from deployment secrets without
-        replacing existing accounts or sharing a single login.
+        replacing existing accounts or sharing a single login. Named accounts
+        inherit their fixed role and display name from ``ADMIN_DIRECTORY``.
         """
-        username = username.strip().lower()
-        if not username or not password:
+        username = _normalise_username(username)
+        resolved_role = self._resolve_role(username, role)
+        if not username or not password or resolved_role is None:
             return False
+        profile = self._profile_for(username)
         with self._connect() as connection:
             existing = connection.execute(
                 "SELECT 1 FROM admin_users WHERE username = ?", (username,)
@@ -253,10 +509,69 @@ class AdminAuthRepository:
             if existing:
                 return False
             connection.execute(
-                "INSERT INTO admin_users (username, password_hash, role, created_at) VALUES (?, ?, 'admin', ?)",
-                (username, self._hash_password(password), self._now().isoformat()),
+                "INSERT INTO admin_users (username, password_hash, role, display_name, created_at) VALUES (?, ?, ?, ?, ?)",
+                (
+                    username,
+                    self._hash_password(password),
+                    resolved_role,
+                    display_name or (profile["display_name"] if profile else None),
+                    self._now().isoformat(),
+                ),
             )
         return True
+
+    def sync_profile(
+        self,
+        username: str,
+        display_name: str | None = None,
+        role: str | None = None,
+    ) -> None:
+        """Update display name and/or role for an existing account."""
+        normalized = _normalise_username(username)
+        if not normalized:
+            return
+        resolved_role = None
+        if role is not None:
+            resolved_role = self._resolve_role(normalized, role)
+        elif is_superadmin(normalized):
+            resolved_role = "superadmin"
+        with self._connect() as connection:
+            if display_name is not None:
+                connection.execute(
+                    "UPDATE admin_users SET display_name = ? WHERE username = ?",
+                    (display_name, normalized),
+                )
+            if resolved_role is not None:
+                connection.execute(
+                    "UPDATE admin_users SET role = ? WHERE username = ?",
+                    (resolved_role, normalized),
+                )
+
+    def sync_named_admin_profiles(self) -> None:
+        """Re-apply the named leadership directory to existing accounts.
+
+        Deployment secrets may have created these accounts with a generic
+        role before the hierarchy existed; this keeps admin0 in charge.
+        """
+        for username, profile in ADMIN_DIRECTORY.items():
+            self.sync_profile(
+                username, display_name=profile["display_name"], role=profile["role"]
+            )
+
+    def ensure_named_admin_hierarchy(self) -> None:
+        """Migrate legacy accounts once without undoing later role changes."""
+        with self._connect() as connection:
+            done = connection.execute(
+                "SELECT 1 FROM admin_meta WHERE key = 'named_hierarchy_synced'"
+            ).fetchone()
+        if done:
+            return
+        self.sync_named_admin_profiles()
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT OR REPLACE INTO admin_meta (key, value) VALUES (?, ?)",
+                ("named_hierarchy_synced", "1"),
+            )
 
     def bootstrap_admin_hash(self, username: str, password_hash: str) -> bool:
         """Create the first local admin from a pre-generated PBKDF2 hash.
@@ -264,16 +579,25 @@ class AdminAuthRepository:
         This supports a project demo account without putting its plaintext
         password in source code. It never replaces an existing administrator.
         """
-        username = username.strip().lower()
-        if not username or not password_hash:
+        username = _normalise_username(username)
+        role = self._resolve_role(username, "admin")
+        if not username or not password_hash or role is None:
             return False
+        profile = self._profile_for(username)
         with self._connect() as connection:
             existing = connection.execute("SELECT 1 FROM admin_users LIMIT 1").fetchone()
             if existing:
                 return False
             connection.execute(
-                "INSERT INTO admin_users (username, password_hash, role, created_at) VALUES (?, ?, 'admin', ?)",
-                (username, password_hash, self._now().isoformat()),
+                """INSERT INTO admin_users (username, password_hash, role, display_name, created_at)
+                   VALUES (?, ?, ?, ?, ?)""",
+                (
+                    username,
+                    password_hash,
+                    role,
+                    profile["display_name"] if profile else None,
+                    self._now().isoformat(),
+                ),
             )
         return True
 
@@ -284,20 +608,29 @@ class AdminAuthRepository:
         ``bootstrap_admin_hash``, this also repairs an older record for the
         same configured username so a changed project password takes effect.
         """
-        username = username.strip().lower()
-        if not username or not password_hash:
+        username = _normalise_username(username)
+        role = self._resolve_role(username, "admin")
+        if not username or not password_hash or role is None:
             raise ValueError("username and password hash are required")
+        profile = self._profile_for(username)
         with self._connect() as connection:
             connection.execute(
                 """
-                INSERT INTO admin_users (username, password_hash, role, active, created_at)
-                VALUES (?, ?, 'admin', 1, ?)
+                INSERT INTO admin_users (username, password_hash, role, active, display_name, created_at)
+                VALUES (?, ?, ?, 1, ?, ?)
                 ON CONFLICT(username) DO UPDATE SET
                     password_hash = excluded.password_hash,
-                    role = 'admin',
+                    role = excluded.role,
+                    display_name = excluded.display_name,
                     active = 1
                 """,
-                (username, password_hash, self._now().isoformat()),
+                (
+                    username,
+                    password_hash,
+                    role,
+                    profile["display_name"] if profile else None,
+                    self._now().isoformat(),
+                ),
             )
 
     def has_users(self) -> bool:
@@ -342,8 +675,18 @@ class AdminAuthRepository:
         password_error = self.validate_password(password)
         if password_error:
             return False, password_error
-        if role not in self._VALID_ROLES:
+        profile = self._profile_for(normalized)
+        resolved_role = profile["role"] if profile else self._resolve_role(normalized, role)
+        if resolved_role is None:
             return False, "Role must be 'admin' or 'reviewer'."
+        if actor is not None:
+            actor_role = self.get_active_role(actor)
+            if actor_role is None:
+                return False, "Your account is not active."
+            if not role_at_least(actor_role, "admin"):
+                return False, "Only administrators can create team accounts."
+            if role_at_least(resolved_role, "admin") and not role_at_least(actor_role, "superadmin"):
+                return False, "Only the highest-authority administrator can create admins."
         with self._connect() as connection:
             existing = connection.execute(
                 "SELECT 1 FROM admin_users WHERE username = ?", (normalized,)
@@ -351,37 +694,78 @@ class AdminAuthRepository:
             if existing:
                 return False, f"Account '{normalized}' already exists."
             connection.execute(
-                "INSERT INTO admin_users (username, password_hash, role, active, created_at) VALUES (?, ?, ?, 1, ?)",
-                (normalized, self._hash_password(password), role, self._now().isoformat()),
+                """INSERT INTO admin_users (username, password_hash, role, active, display_name, created_at)
+                   VALUES (?, ?, ?, 1, ?, ?)""",
+                (
+                    normalized,
+                    self._hash_password(password),
+                    resolved_role,
+                    profile["display_name"] if profile else None,
+                    self._now().isoformat(),
+                ),
             )
         if actor:
-            self.audit(actor, "user_created", f"username={normalized}, role={role}")
-        return True, f"Created {role} account '{normalized}'."
+            self.audit(
+                actor, "user_created", f"username={normalized}, role={resolved_role}"
+            )
+        return True, f"Created {resolved_role} account '{normalized}'."
+
+    def get_user(self, username: str) -> sqlite3.Row | None:
+        """Return one account with its display name and authority level."""
+        normalized = _normalise_username(username)
+        with self._connect() as connection:
+            return connection.execute(
+                """SELECT username, display_name, role, active, created_at
+                   FROM admin_users WHERE username = ?""",
+                (normalized,),
+            ).fetchone()
 
     def list_users(self) -> list[sqlite3.Row]:
         """Return all configured admin and reviewer accounts."""
         with self._connect() as connection:
             return connection.execute(
-                "SELECT username, role, active, created_at FROM admin_users ORDER BY created_at ASC"
+                """SELECT username, display_name, role, active, created_at
+                   FROM admin_users ORDER BY created_at ASC"""
             ).fetchall()
 
     def set_user_active(
         self, username: str, active: bool, actor: str | None = None
     ) -> tuple[bool, str]:
         """Enable or disable an account while protecting the last active admin."""
-        normalized = username.strip().lower()
+        normalized = _normalise_username(username)
         with self._connect() as connection:
             target = connection.execute(
                 "SELECT role, active FROM admin_users WHERE username = ?", (normalized,)
             ).fetchone()
             if not target:
                 return False, "Account not found."
-            if not active and target["role"] == "admin" and target["active"]:
-                active_admins = connection.execute(
-                    "SELECT COUNT(*) AS count FROM admin_users WHERE role = 'admin' AND active = 1"
-                ).fetchone()["count"]
-                if active_admins <= 1:
-                    return False, "Cannot disable the last active administrator."
+            if not active and target["active"]:
+                if normalized == SUPERADMIN_USERNAME:
+                    privileged = connection.execute(
+                        """SELECT COUNT(*) AS count FROM admin_users
+                           WHERE role IN ('admin', 'superadmin') AND active = 1"""
+                    ).fetchone()["count"]
+                    if privileged <= 1:
+                        return False, "Cannot disable the last active administrator."
+                    return False, "The highest-authority administrator cannot be disabled."
+                if target["role"] == "admin":
+                    active_admins = connection.execute(
+                        "SELECT COUNT(*) AS count FROM admin_users WHERE role = 'admin' AND active = 1"
+                    ).fetchone()["count"]
+                    if active_admins <= 1:
+                        return False, "Cannot disable the last active administrator."
+            if actor is not None:
+                if normalized == _normalise_username(actor):
+                    return False, "You cannot change your own account status."
+                actor_role = self.get_active_role(actor)
+                if actor_role is None:
+                    return False, "Your account is not active."
+                if not role_at_least(actor_role, "admin"):
+                    return False, "Only administrators can manage accounts."
+                if role_at_least(target["role"], "admin") and not role_at_least(
+                    actor_role, "superadmin"
+                ):
+                    return False, "Only the highest-authority administrator can manage admins."
             connection.execute(
                 "UPDATE admin_users SET active = ? WHERE username = ?",
                 (1 if active else 0, normalized),
@@ -390,6 +774,58 @@ class AdminAuthRepository:
         if actor:
             self.audit(actor, f"user_{state}", f"username={normalized}")
         return True, f"Account '{normalized}' {state}."
+
+    def is_superadmin_actor(self, actor: str | None) -> bool:
+        """True when the actor is an active, highest-authority account."""
+        actor_name = _normalise_username(actor or "")
+        role = self.get_active_role(actor_name)
+        return role is not None and is_superadmin(actor_name, role)
+
+    def set_user_role(
+        self, username: str, role: str, actor: str | None = None
+    ) -> tuple[bool, str]:
+        """Promote/demote reviewers and admins; highest authority only."""
+        if not self.is_superadmin_actor(actor):
+            return False, "Only the highest-authority administrator can change roles."
+        normalized = _normalise_username(username)
+        if normalized == SUPERADMIN_USERNAME:
+            return False, "The highest-authority role cannot be changed."
+        resolved_role = self._resolve_role(normalized, role)
+        if resolved_role is None or resolved_role == "superadmin":
+            return False, "Only 'admin' and 'reviewer' roles can be assigned."
+        if normalized == _normalise_username(actor or ""):
+            return False, "You cannot change your own role."
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE admin_users SET role = ? WHERE username = ?",
+                (resolved_role, normalized),
+            )
+            if cursor.rowcount == 0:
+                return False, "Account not found."
+        self.audit(actor or "", "role_changed", f"username={normalized}, role={resolved_role}")
+        return True, f"'{normalized}' is now a {resolved_role}."
+
+    def reset_user_password(
+        self, username: str, new_password: str, actor: str | None = None
+    ) -> tuple[bool, str]:
+        """Reset another account's password; highest authority only."""
+        if not self.is_superadmin_actor(actor):
+            return False, "Only the highest-authority administrator can reset passwords."
+        normalized = _normalise_username(username)
+        if normalized == _normalise_username(actor or ""):
+            return False, "Use the change-password form for your own account."
+        password_error = self.validate_password(new_password)
+        if password_error:
+            return False, password_error
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE admin_users SET password_hash = ? WHERE username = ?",
+                (self._hash_password(new_password), normalized),
+            )
+            if cursor.rowcount == 0:
+                return False, "Account not found."
+        self.audit(actor or "", "password_reset_by_superadmin", f"username={normalized}")
+        return True, f"Password reset for '{normalized}'."
 
     def update_password(
         self, username: str, new_password: str, actor: str | None = None
@@ -435,13 +871,32 @@ class AdminAuthRepository:
         self.audit(normalized, "password_changed")
         return True, "Your password has been updated."
 
+    def audit_logs(
+        self,
+        action: str | None = None,
+        username: str | None = None,
+        limit: int = 50,
+    ) -> list[sqlite3.Row]:
+        """Return audit records, optionally filtered by action or account."""
+        clauses: list[str] = []
+        params: list[object] = []
+        if action:
+            clauses.append("action LIKE ?")
+            params.append(f"%{action.strip()}%")
+        if username:
+            clauses.append("username LIKE ?")
+            params.append(f"%{_normalise_username(username)}%")
+        query = "SELECT id, username, action, details, created_at FROM admin_audit_log"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY id DESC LIMIT ?"
+        params.append(max(1, int(limit)))
+        with self._connect() as connection:
+            return connection.execute(query, params).fetchall()
+
     def recent_audit_logs(self, limit: int = 50) -> list[sqlite3.Row]:
         """Return the most recent security and review audit log records."""
-        with self._connect() as connection:
-            return connection.execute(
-                "SELECT id, username, action, details, created_at FROM admin_audit_log ORDER BY id DESC LIMIT ?",
-                (max(1, int(limit)),),
-            ).fetchall()
+        return self.audit_logs(limit=limit)
 
     def _failed_attempts(self, username: str) -> int:
         cutoff = (self._now() - timedelta(minutes=self.LOCKOUT_MINUTES)).isoformat()

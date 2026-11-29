@@ -21,7 +21,14 @@ from judex.catalogue import OFFICIAL_BNS_URL, SECTION_BY_NUMBER, SECTIONS
 from judex.classifiers import CLASSIFIERS
 from judex.engine import JudexEngine
 from judex.evaluate import evaluate_categories, evaluate_sections
-from judex.feedback import AdminAuthRepository, FeedbackRepository
+from judex.feedback import (
+    ADMIN_DIRECTORY,
+    AdminAuthRepository,
+    FeedbackRepository,
+    admin_display_name,
+    is_superadmin,
+    role_at_least,
+)
 from judex.matcher import BNSMatcher, Match
 
 if get_script_run_ctx() is None and __name__ == "__main__":
@@ -96,6 +103,10 @@ st.markdown(
       .admin-meta { display:flex; align-items:center; gap:.6rem; flex-wrap:wrap; margin-top:.85rem; position:relative; z-index:1; }
       .role-pill { display:inline-flex; align-items:center; gap:.35rem; padding:.3rem .7rem; border-radius:999px; border:1px solid rgba(241,207,114,.45); background:rgba(241,207,114,.14); color:#fff1c1; font-family:'DM Mono',monospace; font-size:.7rem; letter-spacing:.08em; text-transform:uppercase; }
       .session-pill { display:inline-flex; align-items:center; padding:.3rem .7rem; border-radius:999px; border:1px solid rgba(118,154,230,.28); background:rgba(16,36,81,.55); color:#cfe0ff; font-size:.74rem; }
+      .authority-pill { display:inline-flex; align-items:center; padding:.3rem .7rem; border-radius:999px; border:1px solid rgba(255,225,138,.55); background:linear-gradient(110deg,rgba(132,92,20,.55),rgba(72,48,10,.55)); color:#ffe9ac; font-family:'DM Mono',monospace; font-size:.68rem; letter-spacing:.06em; text-transform:uppercase; }
+      .console-card { position:relative; overflow:hidden; margin:.2rem 0 1rem; padding:1.15rem 1.3rem; border:1px solid rgba(241,207,114,.42); border-radius:18px; background:linear-gradient(135deg,rgba(63,45,12,.72),rgba(10,18,36,.9)); }
+      .console-card h3 { color:#ffeab0; font-family:'Playfair Display',serif; margin:.1rem 0 .4rem; }
+      .console-card p { color:#d8dccb; font-size:.88rem; line-height:1.55; margin:.25rem 0; }
 
       [data-testid="stVerticalBlockBorderWrapper"] { background:linear-gradient(145deg,rgba(12,21,41,.75),rgba(5,10,21,.82)); border:1px solid rgba(113,150,224,.21) !important; border-radius:17px !important; box-shadow:0 14px 42px rgba(0,0,0,.22), inset 0 1px rgba(255,255,255,.025); padding:.25rem; }
       [data-testid="stTextArea"] label, [data-testid="stTextInput"] label { color:#dbe7ff; font-weight:600; font-size:.9rem; }
@@ -164,6 +175,9 @@ def bootstrap_configured_admins(auth: AdminAuthRepository) -> None:
         password = configured_secret(f"JUDEX_{ordinal}_ADMIN_PASSWORD")
         if username and password:
             auth.ensure_admin(username, password)
+    # Named accounts may predate the hierarchy; repair them once so that
+    # deliberate role changes made later in the console are preserved.
+    auth.ensure_named_admin_hierarchy()
     st.session_state["_admins_bootstrapped"] = True
 
 
@@ -508,6 +522,7 @@ def _render_feedback_card(
     username: str,
     actions: tuple[tuple[str, str, str], ...],
     key_prefix: str,
+    allow_edit: bool = False,
 ) -> None:
     """Render one feedback review card with configurable status transition buttons."""
     with st.container(border=True):
@@ -537,6 +552,117 @@ def _render_feedback_card(
                 repository.set_status(row["id"], target_status)
                 auth.audit(username, audit_action, f"feedback_id={row['id']}")
                 st.rerun()
+        if allow_edit:
+            with st.expander(f"Correct labels before approving #{row['id']}"):
+                section_options = {
+                    f"Section {item.number} — {item.title}": item.number for item in SECTIONS
+                }
+                current_label = next(
+                    (
+                        label
+                        for label, number in section_options.items()
+                        if number == row["selected_section"]
+                    ),
+                    next(iter(section_options)),
+                )
+                classifier_names = [item.name for item in CLASSIFIERS]
+                current_classifier = row["selected_classifier"] or classifier_names[0]
+                with st.form(key=f"correct_form_{key_prefix}_{row['id']}"):
+                    corrected_label = st.selectbox(
+                        "Correct BNS section",
+                        list(section_options),
+                        index=list(section_options).index(current_label),
+                        key=f"correct_section_{key_prefix}_{row['id']}",
+                    )
+                    corrected_classifier = st.selectbox(
+                        "Correct complaint category",
+                        classifier_names,
+                        index=(
+                            classifier_names.index(current_classifier)
+                            if current_classifier in classifier_names
+                            else 0
+                        ),
+                        key=f"correct_classifier_{key_prefix}_{row['id']}",
+                    )
+                    corrected = st.form_submit_button(
+                        "Save correction & approve", use_container_width=True
+                    )
+                if corrected:
+                    repository.update_and_approve(
+                        int(row["id"]),
+                        section_options[corrected_label],
+                        corrected_classifier,
+                    )
+                    auth.audit(
+                        username,
+                        "feedback_corrected_and_approved",
+                        f"feedback_id={row['id']}",
+                    )
+                    st.rerun()
+
+
+def _download_csv(label: str, rows: list[dict], file_name: str, key: str) -> None:
+    """Offer a filtered CSV export from an admin-only workspace."""
+    st.download_button(
+        label,
+        data=pd.DataFrame(rows).to_csv(index=False).encode("utf-8"),
+        file_name=file_name,
+        mime="text/csv",
+        key=key,
+        use_container_width=True,
+    )
+
+
+def render_admin_overview(repository: FeedbackRepository) -> None:
+    """Show review workload and feedback trends without exposing raw narratives."""
+    st.subheader("Workspace overview")
+    summary = repository.status_summary()
+    total = sum(summary.values())
+    metrics = st.columns(5)
+    metrics[0].metric("Awaiting review", summary["pending"])
+    metrics[1].metric("Approved", summary["approved"])
+    metrics[2].metric("Rejected", summary["rejected"])
+    metrics[3].metric("Approval rate", f"{(summary['approved'] / total):.0%}" if total else "—")
+    metrics[4].metric("Total submissions", total)
+
+    if total == 0:
+        st.info("No feedback has been submitted yet. Trends appear here once reviews start coming in.")
+        return
+
+    chart_col, verdict_col = st.columns([3, 2])
+    with chart_col:
+        st.caption("Feedback received · last 14 days")
+        activity = pd.DataFrame(
+            repository.activity_by_day(14), columns=["Day", "Submissions"]
+        ).set_index("Day")
+        st.bar_chart(activity)
+    with verdict_col:
+        st.caption("User verdicts on BNS suggestions")
+        verdicts = repository.verdict_breakdown()
+        if verdicts:
+            st.bar_chart(
+                pd.DataFrame(verdicts, columns=["Verdict", "Count"]).set_index("Verdict")
+            )
+        else:
+            st.caption("No verdict data yet.")
+
+    st.markdown("**Approved training signals**")
+    section_col, classifier_col = st.columns(2)
+    for column, repo_column, heading in (
+        (section_col, "selected_section", "Most approved BNS sections"),
+        (classifier_col, "selected_classifier", "Most approved complaint categories"),
+    ):
+        with column:
+            st.caption(heading)
+            rows = repository.breakdown(repo_column, limit=8)
+            if rows:
+                st.dataframe(
+                    pd.DataFrame(rows, columns=["Label", "Approvals"]),
+                    hide_index=True,
+                    use_container_width=True,
+                )
+            else:
+                st.caption("No approved examples yet.")
 
 
 def render_admin_workspace(
@@ -544,18 +670,19 @@ def render_admin_workspace(
 ) -> None:
     """Dedicated full-width Control Room separated from the public analyser UI."""
     pending_count = repository.count_by_status("pending")
-    approved_count = repository.count_by_status("approved")
-    rejected_count = repository.count_by_status("rejected")
     users = auth.list_users()
+    named = admin_display_name(username)
+    superuser = is_superadmin(username, role)
+    authority = " · Highest authority" if superuser else ""
 
     st.markdown(
         f"""
         <div class='admin-portal'>
           <div class='admin-kicker'>Protected workspace</div>
           <div class='admin-title'>Judex Control Room</div>
-          <div class='admin-copy'>Review submitted feedback, inspect held-out model evaluation, and manage reviewer access without interfering with the public complaint analyser.</div>
+          <div class='admin-copy'>Review submitted feedback, inspect held-out model evaluation, and manage team access without interfering with the public complaint analyser.</div>
           <div class='admin-meta'>
-            <span class='role-pill'>{role} · {username}</span>
+            <span class='role-pill'>{role} · {named} ({username}){authority}</span>
             <span class='session-pill'>Inactivity timeout: {auth.SESSION_MINUTES} min</span>
           </div>
         </div>
@@ -563,26 +690,70 @@ def render_admin_workspace(
         unsafe_allow_html=True,
     )
 
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Awaiting review", pending_count)
-    m2.metric("Approved examples", approved_count)
-    m3.metric("Rejected", rejected_count)
-    m4.metric("Team accounts", len(users))
+    tab_names = [
+        "Overview",
+        f"Review Queue ({pending_count})",
+        "Reviewed History",
+        "Model Evaluation",
+        "Team & Security",
+    ]
+    if superuser:
+        tab_names.append("Superadmin Console")
+    tabs = st.tabs(tab_names)
+    tab_overview, tab_queue, tab_history, tab_eval, tab_team = tabs[:5]
+    tab_super = tabs[5] if superuser else None
 
-    tab_queue, tab_history, tab_eval, tab_team = st.tabs(
-        [
-            f"Review Queue ({pending_count})",
-            "Reviewed History",
-            "Model Evaluation",
-            "Team & Security",
-        ]
-    )
+    with tab_overview:
+        render_admin_overview(repository)
 
     with tab_queue:
-        pending_rows = repository.pending()
+        queue_search = st.text_input(
+            "Search review queue",
+            key="queue_search_input",
+            placeholder="Search complaint text or complaint category",
+        )
+        pending_rows = (
+            repository.search(queue_search, status="pending", limit=500)
+            if queue_search.strip()
+            else repository.pending()
+        )
         if not pending_rows:
             st.success("Review queue is clear. No feedback is waiting for review.")
         else:
+            with st.expander("Bulk review selected items"):
+                choices = {f"#{row['id']}": int(row["id"]) for row in pending_rows}
+                selected = st.multiselect(
+                    "Select feedback items",
+                    list(choices),
+                    key="queue_bulk_selection",
+                    help="Choose several items to approve or reject in one action.",
+                )
+                approve_col, reject_col = st.columns(2)
+                if approve_col.button(
+                    "Approve selected",
+                    key="queue_bulk_approve",
+                    disabled=not selected,
+                    use_container_width=True,
+                ):
+                    changed = repository.bulk_set_status(
+                        [choices[label] for label in selected], "approved"
+                    )
+                    auth.audit(username, "feedback_bulk_approved", f"count={changed}")
+                    st.success(f"Approved {changed} item(s) for training.")
+                    st.rerun()
+                if reject_col.button(
+                    "Reject selected",
+                    key="queue_bulk_reject",
+                    disabled=not selected,
+                    use_container_width=True,
+                ):
+                    changed = repository.bulk_set_status(
+                        [choices[label] for label in selected], "rejected"
+                    )
+                    auth.audit(username, "feedback_bulk_rejected", f"count={changed}")
+                    st.success(f"Rejected {changed} item(s).")
+                    st.rerun()
+            st.caption(f"Showing {len(pending_rows)} pending item(s).")
             for row in pending_rows:
                 _render_feedback_card(
                     row,
@@ -594,6 +765,7 @@ def render_admin_workspace(
                         ("Reject", "rejected", "feedback_rejected"),
                     ),
                     key_prefix="queue",
+                    allow_edit=role_at_least(role, "admin"),
                 )
 
     with tab_history:
@@ -603,7 +775,23 @@ def render_admin_workspace(
             format_func=lambda s: "Approved for training" if s == "approved" else "Rejected",
             horizontal=True,
         )
-        history_rows = repository.list_by_status(filter_status, limit=100)
+        history_search = st.text_input(
+            "Search history",
+            key="history_search_input",
+            placeholder="Search complaint text or complaint category",
+        )
+        history_rows = (
+            repository.search(history_search, status=filter_status, limit=100)
+            if history_search.strip()
+            else repository.list_by_status(filter_status, limit=100)
+        )
+        st.caption(f"Showing {len(history_rows)} {filter_status} record(s).")
+        _download_csv(
+            "Download filtered CSV",
+            [dict(row) for row in history_rows],
+            f"judex_{filter_status}_feedback.csv",
+            f"download_{filter_status}_history",
+        )
         if not history_rows:
             st.info(f"No {filter_status} feedback records yet.")
         else:
@@ -626,6 +814,7 @@ def render_admin_workspace(
                     username,
                     actions=next_actions,
                     key_prefix=f"hist_{filter_status}",
+                    allow_edit=role_at_least(role, "admin"),
                 )
 
     with tab_eval:
@@ -654,12 +843,13 @@ def render_admin_workspace(
 
         with right_col:
             st.subheader("Account directory")
-            if role != "admin":
-                st.info("Only full administrators can create or disable team accounts.")
+            if not role_at_least(role, "admin"):
+                st.info("Only administrators can create or manage team accounts.")
             else:
+                allowed_roles = ("reviewer", "admin") if superuser else ("reviewer",)
                 with st.form("create_user_form", clear_on_submit=True):
                     new_user = st.text_input("New username", placeholder="e.g. reviewer1")
-                    new_role = st.selectbox("Role", ("reviewer", "admin"))
+                    new_role = st.selectbox("Role", allowed_roles)
                     temp_pw = st.text_input(
                         "Initial password", type="password", help="At least 8 characters."
                     )
@@ -677,11 +867,17 @@ def render_admin_workspace(
         for account in users:
             acc_name = account["username"]
             is_active = bool(account["active"])
+            display = account["display_name"] or admin_display_name(acc_name)
             c1, c2, c3, c4 = st.columns([2.2, 1.2, 1.2, 1.4])
-            c1.write(f"**{acc_name}**" + (" _(you)_" if acc_name == username else ""))
+            c1.write(f"**{display}** _(`{acc_name}`)_" + (" _(you)_" if acc_name == username else ""))
             c2.caption(account["role"].upper())
             c3.caption("Active" if is_active else "Disabled")
-            if role == "admin" and acc_name != username:
+            can_toggle = (
+                acc_name != username
+                and role_at_least(role, "admin")
+                and (not role_at_least(account["role"], "admin") or superuser)
+            )
+            if can_toggle:
                 btn_label = "Disable" if is_active else "Enable"
                 if c4.button(btn_label, key=f"toggle_user_{acc_name}", use_container_width=True):
                     ok, msg = auth.set_user_active(acc_name, not is_active, actor=username)
@@ -692,7 +888,12 @@ def render_admin_workspace(
 
         st.divider()
         st.subheader("Recent security & review audit log")
-        logs = auth.recent_audit_logs(limit=50)
+        log_filter_cols = st.columns(2)
+        action_filter = log_filter_cols[0].text_input("Filter by action", key="audit_action_filter")
+        actor_filter = log_filter_cols[1].text_input("Filter by username", key="audit_user_filter")
+        logs = auth.audit_logs(
+            action=action_filter or None, username=actor_filter or None, limit=100
+        )
         if logs:
             st.dataframe(
                 pd.DataFrame([dict(entry) for entry in logs]),
@@ -701,6 +902,109 @@ def render_admin_workspace(
             )
         else:
             st.caption("No audit events recorded yet.")
+
+    if tab_super is not None:
+        with tab_super:
+            st.markdown(
+                """
+                <div class='console-card'>
+                  <h3>Highest-authority console</h3>
+                  <p>Reserved for <b>J Nagul (admin0)</b>. The named admin accounts below keep fixed
+                  authority levels: <b>admin0</b> is the only superadmin, while admin1–admin3 are
+                  administrators. Nobody in the panel can promote another account to superadmin.</p>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            st.subheader("Named leadership directory")
+            directory_rows = []
+            for account_name, profile in ADMIN_DIRECTORY.items():
+                account = auth.get_user(account_name)
+                directory_rows.append(
+                    {
+                        "Name": profile["display_name"],
+                        "Username": account_name,
+                        "Authority": profile["role"],
+                        "Status": "Active" if account and account["active"] else "Not provisioned",
+                    }
+                )
+            st.dataframe(pd.DataFrame(directory_rows), hide_index=True, use_container_width=True)
+
+            st.subheader("Team administration")
+            reset_col, role_col = st.columns(2)
+            with reset_col:
+                st.markdown("**Reset another account's password**")
+                with st.form("superadmin_reset_form", clear_on_submit=True):
+                    reset_target = st.selectbox(
+                        "Account",
+                        [a["username"] for a in users if a["username"] != username] or ["—"],
+                        key="superadmin_reset_target",
+                    )
+                    reset_pw = st.text_input(
+                        "New password", type="password", key="superadmin_reset_password"
+                    )
+                    reset_submit = st.form_submit_button("Reset password", use_container_width=True)
+                if reset_submit:
+                    ok, msg = auth.reset_user_password(reset_target, reset_pw, actor=username)
+                    if ok:
+                        st.success(msg)
+                    else:
+                        st.error(msg)
+            with role_col:
+                st.markdown("**Promote or demote an administrator**")
+                with st.form("superadmin_role_form", clear_on_submit=True):
+                    role_target = st.selectbox(
+                        "Account",
+                        [a["username"] for a in users if a["username"] != username] or ["—"],
+                        key="superadmin_role_target",
+                    )
+                    new_role = st.selectbox("Role", ("admin", "reviewer"), key="superadmin_new_role")
+                    role_submit = st.form_submit_button("Update role", use_container_width=True)
+                if role_submit:
+                    ok, msg = auth.set_user_role(role_target, new_role, actor=username)
+                    if ok:
+                        st.success(msg)
+                    else:
+                        st.error(msg)
+
+            st.divider()
+            st.subheader("Data & audit exports")
+            export_col, maintenance_col = st.columns(2)
+            with export_col:
+                st.caption("Exclusive to the highest-authority administrator.")
+                _download_csv(
+                    "Export all feedback",
+                    [dict(row) for row in repository.all_records(limit=5000)],
+                    "judex_all_feedback.csv",
+                    "download_all_feedback",
+                )
+                _download_csv(
+                    "Export full audit log",
+                    [dict(row) for row in auth.audit_logs(limit=5000)],
+                    "judex_audit_log.csv",
+                    "download_audit_log",
+                )
+            with maintenance_col:
+                st.caption("Data maintenance")
+                confirmed = st.checkbox(
+                    "I understand this permanently deletes all rejected feedback",
+                    key="confirm_rejected_purge",
+                )
+                if st.button(
+                    "Purge rejected feedback",
+                    key="purge_rejected",
+                    disabled=not confirmed,
+                    use_container_width=True,
+                ):
+                    removed = repository.delete_by_status("rejected")
+                    auth.audit(username, "rejected_feedback_purged", f"count={removed}")
+                    st.success(f"Permanently removed {removed} rejected record(s).")
+                    st.rerun()
+
+            st.caption(
+                f"System snapshot: {len(SECTIONS)} BNS sections · {len(CLASSIFIERS)} complaint "
+                f"categories · {len(load_curated_training())} curated training examples."
+            )
 
 
 def render_about_popover() -> None:

@@ -1,4 +1,4 @@
-# Judex v14
+# Judex v15
 
 Judex is a classification/helper prototype for routing plain-language complaints to likely BNS sections. It is not a substitute for a lawyer and does not provide a definitive legal determination.
 
@@ -13,6 +13,28 @@ Judex is a classification/helper prototype for routing plain-language complaints
 - Complaint-classifier held-out test dataset: 720 examples (20%).
 - Every BNS section has 80 training and 20 held-out examples.
 - Every complaint category has 120 training and 30 held-out examples.
+
+## Admin hierarchy and Control Room
+
+The Control Room is a protected workspace separated from the public complaint analyser.
+
+| Account | Name | Authority |
+| --- | --- | --- |
+| `admin0` | J Nagul | Superadmin — highest authority |
+| `admin1` | Navneet Padmaraj | Admin |
+| `admin2` | Akash Jain | Admin |
+| `admin3` | Kabir Gupta | Admin |
+
+- **Overview** — review workload, 14-day feedback trend, user verdicts, and approved training signals.
+- **Review Queue** — search feedback, bulk approve/reject, and correct labels before approving.
+- **Reviewed History** — search, re-review, and download a filtered CSV.
+- **Model Evaluation** — held-out prototype metrics.
+- **Team & Security** — password change, account directory, account creation, and filterable audit log.
+- **Superadmin Console (`admin0` only)** — named leadership directory, role changes, password resets, full feedback/audit exports, and rejected-feedback purge.
+
+Authority is enforced in the data layer: `reviewer < admin < superadmin`. Only `admin0` can be a superadmin, cannot be disabled or demoted, and is the only account allowed to change roles, reset other passwords, export all data, or purge records. Legacy accounts are migrated to this hierarchy once at startup without overwriting later deliberate role changes.
+
+Use environment variables or `.streamlit/secrets.toml` to configure the four account passwords (`JUDEX_ADMIN_*`, `JUDEX_SECOND_ADMIN_*`, `JUDEX_THIRD_ADMIN_*`, `JUDEX_FOURTH_ADMIN_*`).
 
 ## Testing
 
