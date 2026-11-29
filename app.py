@@ -33,6 +33,7 @@ if get_script_run_ctx() is None and __name__ == "__main__":
 ROOT = Path(__file__).parent
 DATABASE_PATH = Path(os.getenv("JUDEX_DB_PATH") or (ROOT / "data" / "judex_feedback.db"))
 CURATED_TRAINING_PATH = ROOT / "data" / "curated_training.csv"
+CURATED_HF_SUPPLEMENT_PATH = ROOT / "data" / "curated_hf_supplement.csv"
 
 
 st.set_page_config(
@@ -214,15 +215,16 @@ def train_engine(
 
 @st.cache_data(show_spinner=False)
 def load_curated_training() -> tuple[tuple[str, int], ...]:
-    if not CURATED_TRAINING_PATH.exists():
-        return ()
     rows = []
-    with open(CURATED_TRAINING_PATH, "r", encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            text = row.get("complaint", "").strip()
-            label = row.get("section", "").strip()
-            if text and label.isdigit():
-                rows.append((text, int(label)))
+    for path in (CURATED_TRAINING_PATH, CURATED_HF_SUPPLEMENT_PATH):
+        if not path.exists():
+            continue
+        with open(path, "r", encoding="utf-8", newline="") as f:
+            for row in csv.DictReader(f):
+                text = row.get("complaint", "").strip()
+                label = row.get("section", "").strip()
+                if text and label.isdigit():
+                    rows.append((text, int(label)))
     return tuple(rows)
 
 
