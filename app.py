@@ -76,11 +76,15 @@ st.markdown(
       .block-container { max-width:1180px; padding-top:1.2rem; padding-bottom:4.5rem; }
       h1,h2,h3,p,label,span { font-family:'DM Sans',sans-serif; }
 
-      .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.15rem; min-height:3.8rem; }
-      .judex-brand { display:flex; align-items:center; gap:.9rem; }
-      .judex-mark { display:grid; place-items:center; width:3.35rem; height:3.35rem; border-radius:50% 50% 44% 44%; background:radial-gradient(circle at 32% 25%,#739cff,#2454b5 53%,#0b1e55); border:2px solid var(--gold); box-shadow:0 8px 28px rgba(20,58,137,.45), inset 0 1px rgba(255,255,255,.28); color:#fff8de; font-size:1.65rem; }
-      .judex-name { color:#fcfbf6; font-family:'Playfair Display',serif; font-size:2.35rem; font-weight:800; line-height:1; }
-      .judex-tagline { color:#9fb1d7; font-family:'DM Mono',monospace; font-size:.68rem; letter-spacing:.12em; margin-top:.34rem; text-transform:uppercase; }
+      .topbar { display:flex; align-items:center; justify-content:space-between; margin-bottom:1.15rem; min-height:4.2rem; }
+      .judex-brand { display:flex; align-items:center; gap:1rem; }
+      .judex-mark { display:grid; place-items:center; width:3.8rem; height:3.8rem; border-radius:50%; background:radial-gradient(circle at 30% 25%, rgba(28,60,130,.72), rgba(7,14,32,.92)); box-shadow:0 8px 28px rgba(10,24,62,.55), 0 0 18px rgba(241,207,114,.14); flex-shrink:0; }
+      .judex-name { color:#fcfbf6; font-family:'Playfair Display',serif; font-size:2.3rem; font-weight:800; line-height:1; letter-spacing:.14em; text-transform:uppercase; }
+      .judex-tagline { color:#c9d6f0; font-family:'DM Mono',monospace; font-size:.66rem; letter-spacing:.26em; margin-top:.32rem; text-transform:uppercase; }
+      .judex-divider { display:flex; align-items:center; gap:.55rem; margin-top:.34rem; }
+      .judex-divider-line { flex:1; height:1px; background:linear-gradient(90deg, rgba(241,207,114,.75), rgba(241,207,114,.25)); }
+      .judex-divider-line.right { background:linear-gradient(90deg, rgba(241,207,114,.25), rgba(241,207,114,.75)); }
+      .judex-diamond { width:6px; height:6px; background:var(--gold); transform:rotate(45deg); flex-shrink:0; }
 
       .hero { position:relative; overflow:hidden; margin-bottom:1rem; padding:1.55rem 1.65rem 1.4rem; border:1px solid rgba(215,179,90,.26); border-radius:22px; background:linear-gradient(135deg,rgba(13,26,55,.84),rgba(5,10,21,.74)); box-shadow:0 22px 65px rgba(0,0,0,.27), inset 0 1px rgba(255,255,255,.05); }
       .hero::after { content:""; position:absolute; width:240px; height:240px; right:-80px; top:-105px; border-radius:50%; background:radial-gradient(circle,rgba(211,176,85,.16),transparent 66%); }
@@ -139,6 +143,8 @@ st.markdown(
 
 
 def _database_target() -> str | Path:
+    if os.getenv("JUDEX_DB_PATH"):
+        return DATABASE_PATH
     return configured_secret("JUDEX_DATABASE_URL") or configured_secret("DATABASE_URL") or DATABASE_PATH
 
 
@@ -1061,10 +1067,29 @@ def render_topbar(
     brand_html = """
         <div class="topbar">
           <div class="judex-brand">
-            <div class="judex-mark" aria-label="Judex legal guide">⚖</div>
+            <div class="judex-mark" aria-label="Judex legal guide">
+              <svg width="52" height="52" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <circle cx="50" cy="50" r="46" stroke="#f1cf72" stroke-width="2.6"/>
+                <circle cx="50" cy="50" r="41" stroke="#f1cf72" stroke-width="1.3" stroke-opacity="0.78"/>
+                <circle cx="50" cy="21" r="3.4" fill="#fff0b8"/>
+                <rect x="48.3" y="23.5" width="3.4" height="53" fill="#f1cf72"/>
+                <rect x="37" y="76" width="26" height="3.2" rx="1.2" fill="#f1cf72"/>
+                <rect x="42" y="72.5" width="16" height="3.2" rx="1" fill="#fff0b8"/>
+                <rect x="24" y="29" width="52" height="2.8" rx="1.4" fill="#f1cf72"/>
+                <path d="M27 31.8 L19 52 L35 52 Z" stroke="#fff0b8" stroke-width="2.1" stroke-linejoin="round" fill="none"/>
+                <path d="M17.5 52 C17.5 58.2 36.5 58.2 36.5 52 Z" fill="#f1cf72"/>
+                <path d="M73 31.8 L65 52 L81 52 Z" stroke="#fff0b8" stroke-width="2.1" stroke-linejoin="round" fill="none"/>
+                <path d="M63.5 52 C63.5 58.2 82.5 58.2 82.5 52 Z" fill="#f1cf72"/>
+              </svg>
+            </div>
             <div>
-              <div class="judex-name">Judex</div>
-              <div class="judex-tagline">BNS Section Discovery</div>
+              <div class="judex-name">JUDEX</div>
+              <div class="judex-tagline">BNS SECTION DISCOVERY</div>
+              <div class="judex-divider">
+                <span class="judex-divider-line"></span>
+                <span class="judex-diamond"></span>
+                <span class="judex-divider-line right"></span>
+              </div>
             </div>
           </div>
         </div>
