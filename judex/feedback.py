@@ -10,6 +10,57 @@ import re
 import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
+
+
+def _is_postgres_target(target: str | Path) -> bool:
+    return str(target).strip().lower().startswith(("postgres://", "postgresql://"))
+
+
+class _ConnectionWrapper:
+    """Uniform SQLite / PostgreSQL connection wrapper for repository queries."""
+
+    def __init__(self, target: str | Path) -> None:
+        self.is_postgres = _is_postgres_target(target)
+        if self.is_postgres:
+            import psycopg2
+            import psycopg2.extras
+
+            self._conn = psycopg2.connect(str(target), connect_timeout=10)
+            self._cursor_factory = psycopg2.extras.RealDictCursor
+        else:
+            path = Path(target)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            self._conn = sqlite3.connect(path, timeout=10.0)
+            self._conn.row_factory = sqlite3.Row
+            self._cursor_factory = None
+
+    def __enter__(self) -> _ConnectionWrapper:
+        return self
+
+    def __exit__(self, exc_type: Any, exc_val: Any, exc_tb: Any) -> None:
+        if exc_type is None:
+            self._conn.commit()
+        else:
+            self._conn.rollback()
+        if self.is_postgres:
+            self._conn.close()
+
+    def execute(self, query: str, params: tuple[Any, ...] = ()) -> Any:
+        if self.is_postgres:
+            cur = self._conn.cursor(cursor_factory=self._cursor_factory)
+            cur.execute(query.replace("?", "%s"), params)
+            return cur
+        return self._conn.execute(query, params)
+
+    def executescript(self, script: str) -> None:
+        if self.is_postgres:
+            cur = self._conn.cursor(cursor_factory=self._cursor_factory)
+            for stmt in script.split(";"):
+                if stmt.strip():
+                    cur.execute(stmt)
+        else:
+            self._conn.executescript(script)
 
 
 #: The single account with the highest authority in every Judex deployment.
@@ -62,21 +113,23 @@ class FeedbackRepository:
     _VALID_STATUSES = frozenset({"pending", "approved", "rejected"})
 
     def __init__(self, database_path: str | Path) -> None:
-        self.database_path = Path(database_path)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self.database_target = database_path
+        self._is_postgres = _is_postgres_target(database_path)
+        if not self._is_postgres:
+            self.database_path = Path(database_path)
+            self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialise()
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path, timeout=10.0)
-        connection.row_factory = sqlite3.Row
-        return connection
+    def _connect(self) -> _ConnectionWrapper:
+        return _ConnectionWrapper(self.database_target)
 
     def _initialise(self) -> None:
+        pk = "SERIAL PRIMARY KEY" if self._is_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
         with self._connect() as connection:
             connection.execute(
-                """
+                f"""
                 CREATE TABLE IF NOT EXISTS feedback (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id {pk},
                     input_text TEXT NOT NULL,
                     suggested_section INTEGER,
                     selected_section INTEGER NOT NULL,
@@ -90,20 +143,21 @@ class FeedbackRepository:
                 )
                 """
             )
-            # Keep existing local capstone databases compatible after the
-            # feedback flow was extended from BNS-only to two-stage learning.
-            existing = {
-                row["name"]
-                for row in connection.execute("PRAGMA table_info(feedback)").fetchall()
-            }
-            for column in (
-                "suggested_classifier TEXT",
-                "selected_classifier TEXT",
-                "classifier_verdict TEXT",
-            ):
-                name = column.split()[0]
-                if name not in existing:
-                    connection.execute(f"ALTER TABLE feedback ADD COLUMN {column}")
+            if not self._is_postgres:
+                # Keep existing local capstone databases compatible after the
+                # feedback flow was extended from BNS-only to two-stage learning.
+                existing = {
+                    row["name"]
+                    for row in connection.execute("PRAGMA table_info(feedback)").fetchall()
+                }
+                for column in (
+                    "suggested_classifier TEXT",
+                    "selected_classifier TEXT",
+                    "classifier_verdict TEXT",
+                ):
+                    name = column.split()[0]
+                    if name not in existing:
+                        connection.execute(f"ALTER TABLE feedback ADD COLUMN {column}")
 
     def submit(
         self,
@@ -347,19 +401,21 @@ class AdminAuthRepository:
     _USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,31}$")
 
     def __init__(self, database_path: str | Path) -> None:
-        self.database_path = Path(database_path)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        self.database_target = database_path
+        self._is_postgres = _is_postgres_target(database_path)
+        if not self._is_postgres:
+            self.database_path = Path(database_path)
+            self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self._initialise()
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.database_path, timeout=10.0)
-        connection.row_factory = sqlite3.Row
-        return connection
+    def _connect(self) -> _ConnectionWrapper:
+        return _ConnectionWrapper(self.database_target)
 
     def _initialise(self) -> None:
+        pk = "SERIAL PRIMARY KEY" if self._is_postgres else "INTEGER PRIMARY KEY AUTOINCREMENT"
         with self._connect() as connection:
             connection.executescript(
-                """
+                f"""
                 CREATE TABLE IF NOT EXISTS admin_users (
                     username TEXT PRIMARY KEY,
                     password_hash TEXT NOT NULL,
@@ -369,13 +425,13 @@ class AdminAuthRepository:
                     created_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS admin_login_attempts (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id {pk},
                     username TEXT NOT NULL,
                     success INTEGER NOT NULL CHECK (success IN (0, 1)),
                     attempted_at TEXT NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS admin_audit_log (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    id {pk},
                     username TEXT NOT NULL,
                     action TEXT NOT NULL,
                     details TEXT,
@@ -387,6 +443,8 @@ class AdminAuthRepository:
                 );
                 """
             )
+            if self._is_postgres:
+                return
             schema_row = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='admin_users'"
             ).fetchone()

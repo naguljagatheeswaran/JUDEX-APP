@@ -138,12 +138,16 @@ st.markdown(
 )
 
 
+def _database_target() -> str | Path:
+    return configured_secret("JUDEX_DATABASE_URL") or configured_secret("DATABASE_URL") or DATABASE_PATH
+
+
 def get_repository() -> FeedbackRepository:
-    return FeedbackRepository(DATABASE_PATH)
+    return FeedbackRepository(_database_target())
 
 
 def get_auth_repository() -> AdminAuthRepository:
-    return AdminAuthRepository(DATABASE_PATH)
+    return AdminAuthRepository(_database_target())
 
 
 def configured_secret(name: str) -> str | None:
@@ -786,12 +790,43 @@ def render_admin_workspace(
             else repository.list_by_status(filter_status, limit=100)
         )
         st.caption(f"Showing {len(history_rows)} {filter_status} record(s).")
-        _download_csv(
-            "Download filtered CSV",
-            [dict(row) for row in history_rows],
-            f"judex_{filter_status}_feedback.csv",
-            f"download_{filter_status}_history",
-        )
+        if filter_status == "approved" and history_rows:
+            dl_left, dl_right = st.columns(2)
+            with dl_left:
+                _download_csv(
+                    "Download filtered CSV",
+                    [dict(row) for row in history_rows],
+                    f"judex_{filter_status}_feedback.csv",
+                    f"download_{filter_status}_history",
+                )
+            with dl_right:
+                training_export = [
+                    {
+                        "complaint": row["input_text"],
+                        "section": row["selected_section"],
+                        "section_title": (
+                            SECTION_BY_NUMBER[row["selected_section"]].title
+                            if row["selected_section"] in SECTION_BY_NUMBER
+                            else ""
+                        ),
+                        "source": "admin_approved_feedback",
+                        "group": f"{row['selected_section']}:feedback:{row['id']}",
+                    }
+                    for row in history_rows
+                ]
+                _download_csv(
+                    "Export training CSV",
+                    training_export,
+                    "judex_approved_training_export.csv",
+                    "download_approved_training_csv",
+                )
+        else:
+            _download_csv(
+                "Download filtered CSV",
+                [dict(row) for row in history_rows],
+                f"judex_{filter_status}_feedback.csv",
+                f"download_{filter_status}_history",
+            )
         if not history_rows:
             st.info(f"No {filter_status} feedback records yet.")
         else:
