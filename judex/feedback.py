@@ -627,7 +627,7 @@ class AdminAuthRepository:
         self.sync_named_admin_profiles()
         with self._connect() as connection:
             connection.execute(
-                "INSERT OR REPLACE INTO admin_meta (key, value) VALUES (?, ?)",
+                "INSERT INTO admin_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                 ("named_hierarchy_synced", "1"),
             )
 
