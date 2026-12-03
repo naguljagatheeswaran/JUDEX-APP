@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import importlib
 import os
 import subprocess
 import sys
@@ -16,6 +17,14 @@ import streamlit as st
 from matplotlib.ticker import MultipleLocator
 from streamlit.errors import StreamlitSecretNotFoundError
 from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+# Streamlit hot-reload can keep an older imported module in memory after a
+# deployment changes app.py. Refresh it when a newly added repository method
+# is missing so the Control Room does not fail on a stale class.
+import judex.feedback as _judex_feedback_module
+
+if not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes"):
+    _judex_feedback_module = importlib.reload(_judex_feedback_module)
 
 from judex.catalogue import OFFICIAL_BNS_URL, SECTION_BY_NUMBER, SECTIONS
 from judex.classifiers import CLASSIFIERS
