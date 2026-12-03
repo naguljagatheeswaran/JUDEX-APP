@@ -706,12 +706,13 @@ def render_admin_workspace(
         "Reviewed History",
         "Model Evaluation",
         "Team & Security",
+        "Notes",
     ]
     if superuser:
         tab_names.append("Superadmin Console")
     tabs = st.tabs(tab_names)
-    tab_overview, tab_queue, tab_history, tab_eval, tab_team = tabs[:5]
-    tab_super = tabs[5] if superuser else None
+    tab_overview, tab_queue, tab_history, tab_eval, tab_team, tab_notes = tabs[:6]
+    tab_super = tabs[6] if superuser else None
 
     with tab_overview:
         render_admin_overview(repository)
@@ -943,6 +944,42 @@ def render_admin_workspace(
             )
         else:
             st.caption("No audit events recorded yet.")
+
+    with tab_notes:
+        st.subheader("Shared Admin Notes")
+        st.caption("Open board for all admins and reviewers to share updates, decisions, or reminders.")
+        with st.form("add_admin_note_form", clear_on_submit=True):
+            note_text = st.text_area(
+                "New note",
+                placeholder="Write a note for the team...",
+                height=100,
+            )
+            post_note = st.form_submit_button("Post note", type="primary")
+        if post_note:
+            ok, msg = auth.add_note(username, note_text)
+            if ok:
+                st.success(msg)
+                st.rerun()
+            else:
+                st.error(msg)
+
+        notes = auth.list_notes(limit=100)
+        if not notes:
+            st.info("No notes yet. Post the first one above.")
+        else:
+            for note in notes:
+                author_id = note["author"]
+                author_label = admin_display_name(author_id)
+                with st.container(border=True):
+                    st.caption(f"{author_label} ({author_id}) · {note['created_at']}")
+                    st.write(note["content"])
+                    if author_id == username or superuser:
+                        if st.button("Delete", key=f"delete_note_{note['id']}"):
+                            ok, msg = auth.delete_note(int(note["id"]), username, is_super=superuser)
+                            if ok:
+                                st.rerun()
+                            else:
+                                st.error(msg)
 
     if tab_super is not None:
         with tab_super:

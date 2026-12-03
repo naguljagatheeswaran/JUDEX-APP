@@ -145,15 +145,16 @@ def test_app_website_login_dialog_and_view_separation(tmp_path: Path, monkeypatc
 
     assert not at.exception
     assert len(at.sidebar) == 0
-    # Public complaint text area is hidden in Control Room mode so the UIs do not clash.
-    assert len(at.text_area) == 0
+    # Public complaint text area is hidden in Control Room mode so the UIs do not clash;
+    # only the shared Notes composer remains.
+    assert [area.label for area in at.text_area] == ["New note"]
     assert "← Complaint Analyser" in [btn.label for btn in at.button]
     assert "Log out" in [btn.label for btn in at.button]
 
     # Switch back to Complaint Analyser while staying signed in.
     next(btn for btn in at.button if btn.label == "← Complaint Analyser").click().run()
     assert not at.exception
-    assert len(at.text_area) == 1
+    assert "Describe what happened" in [area.label for area in at.text_area]
     assert "Control Room (0)" in [btn.label for btn in at.button]
 
     # Log out returns to public state.
@@ -319,3 +320,67 @@ def test_app_superadmin_console_only_for_admin0(tmp_path: Path, monkeypatch) -> 
     at.run()
     assert not at.exception
     assert "Superadmin Console" not in [tab.label for tab in at.tabs]
+
+
+def test_shared_admin_notes_are_visible_to_team(tmp_path: Path) -> None:
+    auth = AdminAuthRepository(tmp_path / "notes.db")
+    for username in ("admin0", "admin1", "admin2"):
+        assert auth.ensure_admin(username, f"{username}pass1")
+    auth.sync_named_admin_profiles()
+
+    assert not auth.add_note("admin1", "   ")[0]
+    assert auth.add_note("admin1", "Handover: queue reviewed")[0]
+    assert auth.add_note("admin0", "Decision: keep the board open")[0]
+    notes = auth.list_notes()
+    assert len(notes) == 2
+    assert notes[0]["author"] == "admin0"
+    assert "keep the board open" in notes[0]["content"]
+
+    # A non-author cannot delete, even if the UI passes a forged super flag.
+    assert not auth.delete_note(notes[1]["id"], "admin2")[0]
+    auth.add_note("admin2", "Only mine")
+    own_note_id = auth.list_notes()[0]["id"]
+    assert not auth.delete_note(own_note_id, "admin1", is_super=True)[0]
+    assert auth.delete_note(own_note_id, "admin2")[0]
+    assert auth.delete_note(notes[1]["id"], "admin0")[0]
+    assert len(auth.list_notes()) == 1
+
+    actions = [row["action"] for row in auth.audit_logs(limit=50)]
+    assert "note_added" in actions
+    assert "note_deleted" in actions
+
+
+def test_app_notes_tab_is_open_to_all_control_room_roles(
+    tmp_path: Path, monkeypatch
+) -> None:
+    db_path = tmp_path / "notes_ui.db"
+    monkeypatch.setenv("JUDEX_DB_PATH", str(db_path))
+    auth = AdminAuthRepository(db_path)
+    auth.ensure_admin("admin0", "admin0pass1")
+    auth.ensure_admin("admin1", "admin1pass1")
+    auth.sync_named_admin_profiles()
+
+    at = AppTest.from_file("app.py", default_timeout=60)
+    at.run()
+    assert not at.exception
+
+    at.session_state["admin_username"] = "admin1"
+    at.session_state["admin_role"] = "admin"
+    at.session_state["admin_session_expires_at"] = time.time() + 1800
+    at.session_state["view_mode"] = "admin"
+    at.run()
+    assert not at.exception
+    assert "Notes" in [tab.label for tab in at.tabs]
+
+    next(area for area in at.text_area if area.label == "New note").set_value(
+        "UI shared note"
+    ).run()
+    assert not at.exception
+    next(button for button in at.button if button.label == "Post note").click().run()
+    assert not at.exception
+    assert any("UI shared note" in note["content"] for note in auth.list_notes())
+
+    at.session_state["admin_role"] = "reviewer"
+    at.run()
+    assert not at.exception
+    assert "Notes" in [tab.label for tab in at.tabs]

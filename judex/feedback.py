@@ -441,6 +441,12 @@ class AdminAuthRepository:
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS admin_notes (
+                    id {pk},
+                    author TEXT NOT NULL,
+                    content TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             if self._is_postgres:
@@ -903,6 +909,48 @@ class AdminAuthRepository:
         if actor:
             self.audit(actor, "password_updated", f"username={normalized}")
         return True, "Password updated."
+
+    def add_note(self, author: str, content: str) -> tuple[bool, str]:
+        """Add a shared admin note visible to all Control Room users."""
+        cleaned = (content or "").strip()
+        if not cleaned:
+            return False, "Note cannot be empty."
+        normalized = _normalise_username(author)
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO admin_notes (author, content, created_at) VALUES (?, ?, ?)",
+                (normalized, cleaned, self._now().isoformat()),
+            )
+        self.audit(normalized, "note_added")
+        return True, "Note posted."
+
+    def list_notes(self, limit: int = 100) -> list[Any]:
+        """Return shared admin notes, newest first."""
+        with self._connect() as connection:
+            return connection.execute(
+                "SELECT id, author, content, created_at FROM admin_notes ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+
+    def delete_note(self, note_id: int, actor: str, is_super: bool | None = None) -> tuple[bool, str]:
+        """Delete a shared note if the actor is its author or a superadmin.
+
+        Authority is rechecked against the live account role instead of
+        trusting the optional ``is_super`` flag (kept for compatibility).
+        """
+        normalized = _normalise_username(actor)
+        superuser = self.is_superadmin_actor(normalized)
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT author FROM admin_notes WHERE id = ?", (int(note_id),)
+            ).fetchone()
+            if not row:
+                return False, "Note not found."
+            if not superuser and row["author"] != normalized:
+                return False, "Only the author or superadmin can delete this note."
+            connection.execute("DELETE FROM admin_notes WHERE id = ?", (int(note_id),))
+        self.audit(normalized, "note_deleted", f"note_id={note_id}")
+        return True, "Note deleted."
 
     def change_own_password(
         self, username: str, current_password: str, new_password: str

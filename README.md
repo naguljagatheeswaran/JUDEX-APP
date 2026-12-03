@@ -28,6 +28,7 @@ The Control Room is a protected workspace separated from the public complaint an
 - **Overview** — review workload, 14-day feedback trend, user verdicts, and approved training signals.
 - **Review Queue** — search feedback, bulk approve/reject, and correct labels before approving.
 - **Reviewed History** — search, re-review, and download a filtered CSV.
+- **Notes** — a shared board open to every signed-in admin/reviewer: anyone can post a note, everyone can read all notes, and only the author or `admin0` can delete one.
 - **Model Evaluation** — held-out prototype metrics.
 - **Team & Security** — password change, account directory, account creation, and filterable audit log.
 - **Superadmin Console (`admin0` only)** — named leadership directory, role changes, password resets, full feedback/audit exports, and rejected-feedback purge.
