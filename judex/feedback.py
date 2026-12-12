@@ -459,6 +459,12 @@ class AdminAuthRepository:
                     emoji TEXT NOT NULL,
                     created_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS admin_chat_messages (
+                    id {pk},
+                    sender TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS admin_game_scores (
                     username TEXT PRIMARY KEY,
                     played INTEGER NOT NULL DEFAULT 0,
@@ -1127,6 +1133,28 @@ class AdminAuthRepository:
             connection.execute("DELETE FROM admin_notes WHERE id = ?", (int(note_id),))
         self.audit(normalized, "note_deleted", f"note_id={note_id}")
         return True, "Note deleted."
+
+    def add_chat_message(self, sender: str, message: str) -> bool:
+        """Persist a team chat message for the live Control Room chat."""
+        cleaned = (message or "").strip()
+        if not cleaned:
+            return False
+        normalized = _normalise_username(sender)
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO admin_chat_messages (sender, message, created_at) VALUES (?, ?, ?)",
+                (normalized, cleaned, self._now().isoformat()),
+            )
+        return True
+
+    def list_chat_messages(self, limit: int = 40) -> list[Any]:
+        """Return recent team chat messages in chronological order."""
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT id, sender, message, created_at FROM admin_chat_messages ORDER BY id DESC LIMIT ?",
+                (max(1, int(limit)),),
+            ).fetchall()
+        return list(reversed(rows))
 
     def change_own_password(
         self, username: str, current_password: str, new_password: str

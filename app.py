@@ -1308,6 +1308,37 @@ def render_admin_overview(repository: FeedbackRepository) -> None:
                 st.caption("No approved examples yet.")
 
 
+@st.fragment(run_every="3s")
+def _render_admin_chat_panel(username: str) -> None:
+    """Spontaneous, low-lag team chat room that auto-refreshes every 3 seconds."""
+    auth = get_auth_repository()
+    with st.container(border=True):
+        st.markdown("**Team Chat**")
+        st.caption("Live · auto-syncs every 3s")
+        messages = auth.list_chat_messages(limit=35)
+        feed = st.container(height=360)
+        with feed:
+            if not messages:
+                st.caption("No messages yet. Say hi!")
+            else:
+                for msg in messages:
+                    sender_id = msg["sender"]
+                    sender_label = admin_display_name(sender_id)
+                    timestamp = str(msg["created_at"])[11:16]
+                    with st.chat_message("user" if sender_id == username else "assistant"):
+                        st.caption(f"{sender_label} · {timestamp} UTC")
+                        st.write(msg["message"])
+        with st.form("admin_chat_form", clear_on_submit=True):
+            draft = st.text_input(
+                "Message",
+                placeholder="Message team...",
+                label_visibility="collapsed",
+            )
+            sent = st.form_submit_button("Send", type="primary", use_container_width=True)
+        if sent and auth.add_chat_message(username, draft):
+            st.rerun(scope="fragment")
+
+
 def render_admin_workspace(
     repository: FeedbackRepository, auth: AdminAuthRepository, username: str, role: str
 ) -> None:
@@ -1335,17 +1366,22 @@ def render_admin_workspace(
 
     render_justice_stamp()
 
-    tab_names = [
-        "Overview",
-        f"Review Queue ({pending_count})",
-        "Reviewed History",
-        "Model Evaluation",
-        "Team & Security",
-        "Notes",
-    ]
-    if superuser:
-        tab_names.append("Superadmin Console")
-    tabs = st.tabs(tab_names)
+    main_col, chat_col = st.columns([2.6, 1.0], gap="medium")
+    with chat_col:
+        _render_admin_chat_panel(username)
+
+    with main_col:
+        tab_names = [
+            "Overview",
+            f"Review Queue ({pending_count})",
+            "Reviewed History",
+            "Model Evaluation",
+            "Team & Security",
+            "Notes",
+        ]
+        if superuser:
+            tab_names.append("Superadmin Console")
+        tabs = st.tabs(tab_names)
     tab_overview, tab_queue, tab_history, tab_eval, tab_team, tab_notes = tabs[:6]
     tab_super = tabs[6] if superuser else None
 
