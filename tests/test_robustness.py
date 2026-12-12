@@ -43,3 +43,13 @@ def test_sarcastic_or_misleading_language_does_not_crash() -> None:
         "Great, totally not a scam: a prince asked for my OTP and my money disappeared."
     )
     assert analysis.section_matches
+
+
+def test_no_crime_or_self_defense_returns_no_bns_sections() -> None:
+    analysis = JudexEngine(BNSMatcher()).analyse(
+        "I pushed back an attacker in self-defense when he tried to hit me."
+    )
+    top_category = max(analysis.classifier_probabilities, key=analysis.classifier_probabilities.get)
+    assert top_category == "No Crime / Self-Defense"
+    assert analysis.section_matches == []
+    assert analysis.related_allegations == ()

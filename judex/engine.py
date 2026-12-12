@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from judex.classifiers import CLASSIFIERS, TopicClassifier
+from judex.classifiers import CLASSIFIERS, NO_CRIME_CATEGORY, TopicClassifier
 from judex.matcher import BNSMatcher, Match
 
 
@@ -43,6 +43,11 @@ class JudexEngine:
 
     def analyse(self, text: str) -> Analysis:
         probabilities = self.topic_classifier.probabilities(text)
+        ordered = sorted(probabilities.items(), key=lambda item: item[1], reverse=True)
+        top_category = ordered[0][0] if ordered else ""
+        if top_category == NO_CRIME_CATEGORY:
+            return Analysis(probabilities, [], ())
+
         matches = self.matcher.rank(
             text,
             classifier_probabilities=probabilities,
@@ -52,7 +57,6 @@ class JudexEngine:
         # independently plausible topics, and use each as a routing hint to
         # surface a separate section lead.  This avoids pretending there is
         # one definitive provision while keeping the result compact.
-        ordered = sorted(probabilities.items(), key=lambda item: item[1], reverse=True)
         top_probability = ordered[0][1] if ordered else 0.0
         related: list[RelatedAllegation] = []
         seen_sections: set[int] = set()

@@ -771,8 +771,50 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
             "A person attacked an officer while the officer was working.",
         ),
     ),
+    ComplaintClassifier(
+        "No Crime / Self-Defense",
+        "Lawful self-defense, accidental/non-criminal incidents, or civil matters with no BNS offence",
+        (),
+        (
+            "self defense", "self-defense", "self defence", "self-defence",
+            "private defense", "private defence", "protect myself", "defend myself",
+            "defending myself", "protecting my family", "no crime", "not a crime",
+            "accidentally", "by mistake", "misunderstanding", "civil dispute",
+            "lawful", "permitted", "consensual", "lost my own",
+        ),
+        (
+            "Someone tried to hit me with a rod, so I pushed him away in self-defense.",
+            "An armed intruder broke into my home at night and I struck him to protect my family.",
+            "I used reasonable force in private defense when a stranger attacked me on the street.",
+            "A person lunged at me with a knife and I grabbed his arm to defend myself.",
+            "I pushed back an attacker who was trying to choke me; I acted purely in self-defense.",
+            "My neighbour and I had a polite disagreement about parking, no threats or force were used.",
+            "I misplaced my keys inside my own house and found them later; nobody took them.",
+            "Two friends argued loudly over a cricket match, then shook hands and left.",
+            "A customer asked for a refund politely and we settled the bill without any issue.",
+            "I accidentally bumped into someone in a crowded bus and apologized immediately.",
+            "My phone slipped from my hand and cracked on the floor; nobody else was involved.",
+            "A delivery was delayed by two days due to rain, and the company refunded my money.",
+            "My roommate borrowed my charger with my permission and returned it the same evening.",
+            "I forgot where I parked my bicycle at the station, then found it in the next lane.",
+            "Someone knocked on my door by mistake thinking it was their friend's flat.",
+            "We had a minor civil disagreement about splitting a restaurant bill.",
+            "A stray dog chased me and I swung my bag to keep it away.",
+            "I locked my own bike with my spare key and thought it was missing until I checked.",
+            "My colleague gave me honest feedback on my report during a meeting.",
+            "A passerby helped me pick up my groceries after my bag tore.",
+            "When someone tried to snatch my bag, I pulled it back and ran to safety.",
+            "I defended myself when a drunk man started swinging a bottle at me.",
+            "Nothing was stolen or damaged; it was just a harmless misunderstanding.",
+            "I returned an item to the shop and received a full refund on the spot.",
+            "Someone entered my shop during business hours, browsed, and walked out without buying.",
+            "I blocked a punch thrown at me and held the attacker until security arrived.",
+        ),
+    ),
 
 )
+
+NO_CRIME_CATEGORY = "No Crime / Self-Defense"
 
 
 # ---------------------------------------------------------------------------
@@ -817,10 +859,11 @@ class TopicClassifier:
                         training_texts.append(text)
                         labels.append(label)
 
-        # Fail safely if a user removes the generated CSV: use the embedded
-        # starter examples, but never read the held-out complaint test file.
-        if not training_texts:
-            for item in CLASSIFIERS:
+        # Ensure every configured classifier has training examples even if a
+        # category is not yet present in complaint_training.csv (or the CSV is absent).
+        present_labels = set(labels)
+        for item in CLASSIFIERS:
+            if item.name not in present_labels:
                 for example in item.examples:
                     training_texts.append(example)
                     labels.append(item.name)

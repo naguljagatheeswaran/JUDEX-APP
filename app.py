@@ -1895,10 +1895,19 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
     if analysis is not None:
         results = analysis.section_matches
         best = results[0] if results else None
+        top_classifier = max(
+            analysis.classifier_probabilities,
+            key=analysis.classifier_probabilities.get,
+        )
         render_classifier_graph(analysis.classifier_probabilities)
         render_related_allegations(analysis)
         matcher = build_engine(repository).matcher
-        if not matcher.is_confident(best, results[1] if len(results) > 1 else None):
+        if top_classifier == "No Crime / Self-Defense" and not results:
+            st.info(
+                "No BNS offence identified — this narrative appears to describe lawful "
+                "self-defense or a non-criminal situation."
+            )
+        elif not matcher.is_confident(best, results[1] if len(results) > 1 else None):
             st.info(
                 "Judex could not confidently identify a supported BNS section from this "
                 "description. Add facts such as the action, threats/force used, property, "
@@ -1913,10 +1922,6 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             for index, result in enumerate(results, start=1):
                 render_match(result, index)
             render_candidate_comparison(results)
-        top_classifier = max(
-            analysis.classifier_probabilities,
-            key=analysis.classifier_probabilities.get,
-        )
         render_feedback(
             repository,
             st.session_state["latest_input_text"],
