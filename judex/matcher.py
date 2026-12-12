@@ -32,6 +32,23 @@ class Match:
     matched_terms: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class ScoringProfile:
+    """Tunable scoring weights and confidence gates.
+
+    Production uses the defaults below. The superadmin What-if Lab creates a
+    temporary matcher with a different profile; it never mutates this default
+    or the live cached engine.
+    """
+
+    rule_weight: float = 0.54
+    semantic_weight: float = 0.18
+    learned_weight: float = 0.16
+    classifier_weight: float = 0.12
+    min_confidence: int = 50
+    runner_up_gap: int = 7
+
+
 def normalise(text: str) -> str:
     text = text.lower().replace("’", "'")
     text = re.sub(r"[^a-z0-9\s'-]", " ", text)
@@ -56,8 +73,10 @@ class BNSMatcher:
         sections: Iterable[BNSSection] = SECTIONS,
         approved_examples: Iterable[tuple[str, int]] = (),
         curated_examples: Iterable[tuple[str, int]] = (),
+        profile: ScoringProfile | None = None,
     ) -> None:
         self.sections = tuple(sections)
+        self.profile = profile or ScoringProfile()
         self._by_number = {section.number: section for section in self.sections}
         self._curated_examples = [
             (normalise(text), int(label))
@@ -248,10 +267,10 @@ class BNSMatcher:
             # complaint wording is natural but does not contain the exact
             # catalogue phrase.
             raw = (
-                0.54 * keyword_score
-                + 0.18 * semantic
-                + 0.16 * learned
-                + 0.12 * classifier_score
+                self.profile.rule_weight * keyword_score
+                + self.profile.semantic_weight * semantic
+                + self.profile.learned_weight * learned
+                + self.profile.classifier_weight * classifier_score
             )
 
             if classifier_score >= 0.55:
@@ -339,13 +358,12 @@ class BNSMatcher:
             outputs.append(row_matches)
         return outputs
 
-    @staticmethod
-    def is_confident(match: Match | None, runner_up: Match | None = None) -> bool:
+    def is_confident(self, match: Match | None, runner_up: Match | None = None) -> bool:
         if match is None:
             return False
         # Require either strong fact-pattern evidence or a very strong semantic
         # match. A small top/second margin is treated as ambiguous.
-        if match.confidence < 50:
+        if match.confidence < self.profile.min_confidence:
             return False
 
         classifier_backed = match.classifier_score >= 0.55 and (
@@ -370,7 +388,7 @@ class BNSMatcher:
             and len(match.matched_terms) >= 1
             and any(len(normalise(term).split()) >= 2 for term in match.matched_terms)
         )
-        if runner_up is not None and match.confidence - runner_up.confidence < 7:
+        if runner_up is not None and match.confidence - runner_up.confidence < self.profile.runner_up_gap:
             if not distinctive and not classifier_backed and not learned_backed and match.keyword_score < 0.70:
                 return False
         return distinctive or classifier_backed or learned_backed or match.keyword_score >= 0.70 or match.confidence >= 70

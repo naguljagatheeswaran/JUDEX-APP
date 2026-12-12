@@ -6,6 +6,7 @@ import base64
 import csv
 import importlib
 import os
+import random
 import subprocess
 import sys
 import time
@@ -23,22 +24,25 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 # is missing so the Control Room does not fail on a stale class.
 import judex.feedback as _judex_feedback_module
 
-if not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes"):
+if not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes") or not hasattr(
+    _judex_feedback_module.AdminAuthRepository, "set_note_pinned"
+):
     _judex_feedback_module = importlib.reload(_judex_feedback_module)
 
 from judex.catalogue import OFFICIAL_BNS_URL, SECTION_BY_NUMBER, SECTIONS
-from judex.classifiers import CLASSIFIERS
+from judex.classifiers import CLASSIFIERS, TopicClassifier
 from judex.engine import JudexEngine
 from judex.evaluate import evaluate_categories, evaluate_sections
 from judex.feedback import (
     ADMIN_DIRECTORY,
+    NOTE_REACTIONS,
     AdminAuthRepository,
     FeedbackRepository,
     admin_display_name,
     is_superadmin,
     role_at_least,
 )
-from judex.matcher import BNSMatcher, Match
+from judex.matcher import BNSMatcher, Match, ScoringProfile
 
 if get_script_run_ctx() is None and __name__ == "__main__":
     print("Launching Streamlit app...")
@@ -144,7 +148,47 @@ st.markdown(
       [data-testid="stMetricLabel"] { color:#a7bbe6; font-size:.74rem; } [data-testid="stMetricValue"] { color:#f0d889; font-family:'DM Mono',monospace; font-size:1.25rem; }
       [data-testid="stExpander"] { border:1px solid rgba(108,143,214,.20); border-radius:14px; background:rgba(8,14,28,.48); }
       [data-testid="stAlert"] { border-radius:12px; } hr { border-color:rgba(121,149,203,.16) !important; }
-      @media (max-width:640px) { .block-container{padding:.8rem .75rem 3rem;} .hero{padding:1.2rem;} .hero-title{font-size:1.65rem;} .judex-name{font-size:1.9rem;} .stButton > button{min-height:3rem;font-size:.96rem;} [data-testid="stMetric"]{margin-bottom:.5rem;} }
+
+      /* Rubber Stamp Justice */
+      @keyframes stampSlam {
+        0% { transform:scale(2.6) rotate(-15deg); opacity:0; }
+        55% { transform:scale(.94) rotate(-6deg); opacity:1; }
+        72% { transform:scale(1.06) rotate(-6deg); }
+        100% { transform:scale(1) rotate(-6deg); opacity:1; }
+      }
+      @keyframes stampFade { 0%,72% { opacity:1; } 100% { opacity:0; visibility:hidden; } }
+      .stamp-row { display:flex; justify-content:center; min-height:5.2rem; margin:.2rem 0 .5rem; }
+      .justice-stamp { display:inline-block; align-self:flex-start; padding:.45rem 1.5rem; border:4px double currentColor; border-radius:12px; font-family:'Playfair Display',serif; font-size:2.05rem; font-weight:800; letter-spacing:.18em; text-transform:uppercase; transform:rotate(-6deg); animation:stampSlam .65s cubic-bezier(.2,.9,.25,1.2) both, stampFade 1s ease 4s forwards; }
+      .justice-stamp.approved { color:#63e39a; background:rgba(20,82,48,.22); text-shadow:0 0 20px rgba(70,214,130,.32); }
+      .justice-stamp.rejected { color:#ff7b7b; background:rgba(103,22,22,.2); text-shadow:0 0 20px rgba(255,99,99,.25); }
+      .justice-stamp.gold { color:#ffe59a; background:rgba(112,81,15,.32); box-shadow:0 0 28px rgba(241,207,114,.35), inset 0 0 16px rgba(241,207,114,.12); text-shadow:0 0 22px rgba(255,222,120,.5); }
+      .justice-stamp.pending { color:#ffc46b; background:rgba(96,63,13,.2); }
+      [class*="st-key-queue_feedback_approved_"] button { background:linear-gradient(110deg,#0e5a34,#16854b) !important; border:2px dashed #63e39a !important; letter-spacing:.08em; text-transform:uppercase; }
+      [class*="st-key-queue_feedback_rejected_"] button { background:linear-gradient(110deg,#5b1616,#8d2323) !important; border:2px dashed #ff8b8b !important; letter-spacing:.08em; text-transform:uppercase; }
+      [class*="st-key-queue_feedback_final_judgment_"] button { background:linear-gradient(110deg,#6b4c0b,#a67a17) !important; border:2px double #ffe59a !important; color:#fff8dd !important; box-shadow:0 0 18px rgba(241,207,114,.3) !important; letter-spacing:.1em; text-transform:uppercase; }
+
+      /* Note Wall evidence board */
+      .evidence-head { position:relative; margin:.2rem 0 .8rem; padding:.7rem 1rem .9rem; border:1px solid rgba(190,64,54,.42); border-radius:13px; background:linear-gradient(135deg,rgba(83,24,22,.4),rgba(11,18,34,.76)); }
+      .evidence-head .red-string { position:absolute; left:1.1rem; right:1.1rem; top:2.35rem; height:2px; background:linear-gradient(90deg,transparent,#b33b32 8%,#d9584c 50%,#b33b32 92%,transparent); transform:rotate(-1.1deg); box-shadow:0 1px 5px rgba(217,88,76,.35); }
+      .evidence-pin { position:relative; z-index:1; display:inline-block; width:.72rem; height:.72rem; margin-right:.45rem; border-radius:50%; background:radial-gradient(circle at 34% 30%,#ff9b91,#b3261e 62%,#5f0f0a); box-shadow:0 2px 6px rgba(0,0,0,.55); }
+      .evidence-title { position:relative; z-index:1; color:#ffb9ae; font-family:'DM Mono',monospace; font-size:.78rem; letter-spacing:.14em; text-transform:uppercase; font-weight:700; }
+      .evidence-sub { position:relative; z-index:1; color:#d7c9bd; font-size:.78rem; margin-top:.42rem; }
+      .pinned-label { color:#ff9f94; font-family:'DM Mono',monospace; font-size:.66rem; letter-spacing:.1em; text-transform:uppercase; }
+      .note-reaction-caption { color:#aabbe0; font-size:.72rem; }
+
+      /* Model tarot */
+      .tarot-card { margin:.55rem auto .3rem; max-width:430px; padding:1.15rem 1.3rem 1.05rem; border:1px solid rgba(241,207,114,.55); border-radius:16px; background:radial-gradient(circle at 50% 0%,rgba(68,45,96,.55),rgba(9,15,30,.92) 64%); box-shadow:0 16px 38px rgba(0,0,0,.34), inset 0 0 30px rgba(241,207,114,.05); text-align:center; }
+      .tarot-glyph { font-size:2.9rem; line-height:1; filter:drop-shadow(0 0 12px rgba(241,207,114,.28)); }
+      .tarot-name { color:#ffe8a7; font-family:'Playfair Display',serif; font-size:1.3rem; margin:.45rem 0 .15rem; }
+      .tarot-orientation { color:#c8b78a; font-family:'DM Mono',monospace; font-size:.66rem; letter-spacing:.14em; text-transform:uppercase; }
+      .tarot-reading { color:#e6e9f3; font-size:.88rem; line-height:1.55; margin-top:.65rem; }
+
+      /* The Mentalist */
+      .st-key-mentalist_dot button { background:transparent !important; border:0 !important; box-shadow:none !important; color:rgba(241,207,114,.2) !important; min-height:1.1rem !important; height:1.4rem; padding:0 !important; font-size:1rem; }
+      .st-key-mentalist_dot button:hover { color:rgba(241,207,114,.9) !important; transform:none !important; }
+      .mentalist-quote { max-width:620px; margin:.4rem auto; padding:.9rem 1.05rem; border-left:3px solid rgba(241,207,114,.55); background:rgba(17,28,54,.62); border-radius:0 12px 12px 0; color:#f3e9c8; font-family:'Playfair Display',serif; font-size:1rem; line-height:1.55; font-style:italic; }
+
+      @media (max-width:640px) { .block-container{padding:.8rem .75rem 3rem;} .hero{padding:1.2rem;} .hero-title{font-size:1.65rem;} .judex-name{font-size:1.9rem;} .stButton > button{min-height:3rem;font-size:.96rem;} [data-testid="stMetric"]{margin-bottom:.5rem;} .justice-stamp{font-size:1.45rem;padding:.35rem .9rem;} }
     </style>
     """.replace("__BG__", JUDEX_BG),
     unsafe_allow_html=True,
@@ -201,7 +245,18 @@ def bootstrap_configured_admins(auth: AdminAuthRepository) -> None:
 
 
 def _clear_admin_session() -> None:
-    for key in ("admin_session_expires_at", "admin_username", "admin_role"):
+    for key in (
+        "admin_session_expires_at",
+        "admin_username",
+        "admin_role",
+        "bns_game_question",
+        "bns_game_result",
+        "bns_game_round",
+        "bns_game_seen",
+        "model_tarot_draw",
+        "mentalist_quote",
+        "what_if_profile",
+    ):
         st.session_state.pop(key, None)
     st.session_state["view_mode"] = "analyser"
 
@@ -269,6 +324,500 @@ def build_engine(repository: FeedbackRepository) -> JudexEngine:
         tuple(repository.approved_classifier_examples()),
         load_curated_training(),
     )
+
+
+# ---------------------------------------------------------------------------
+# Admin-only play: Review Queue game, Model Tarot, and the hidden Mentalist
+# ---------------------------------------------------------------------------
+
+BNS_GAME_CASES_PATH = ROOT / "tests" / "data" / "evaluation_cases.csv"
+
+
+@st.cache_data(show_spinner=False)
+def load_bns_game_cases() -> tuple[tuple[str, int], ...]:
+    """Load the 23 held-out section examples used by the admin guessing game."""
+    if not BNS_GAME_CASES_PATH.exists():
+        return ()
+    rows: list[tuple[str, int]] = []
+    with open(BNS_GAME_CASES_PATH, "r", encoding="utf-8", newline="") as source:
+        for row in csv.DictReader(source):
+            complaint = (row.get("complaint") or "").strip()
+            section = (row.get("section") or "").strip()
+            if complaint and section.isdigit() and int(section) in SECTION_BY_NUMBER:
+                rows.append((complaint, int(section)))
+    return tuple(rows)
+
+
+@st.cache_resource(show_spinner=False)
+def game_matcher() -> BNSMatcher:
+    """A lightweight matcher for showing the model's own guess in the game."""
+    return BNSMatcher()
+
+
+TAROT_CARDS: tuple[dict[str, str], ...] = (
+    {
+        "name": "The Overfit",
+        "glyph": "🧠",
+        "upright": "You know the training set by heart. The new user, unfortunately, is not in it.",
+        "reversed": "You memorised the test set too. The evaluation committee has questions.",
+    },
+    {
+        "name": "The Underfit",
+        "glyph": "🪙",
+        "upright": "A coin flip in a robe. At least the confidence interval is honest.",
+        "reversed": "The model has discovered the mean. It is very proud of this.",
+    },
+    {
+        "name": "The Cold Start",
+        "glyph": "🧊",
+        "upright": "No examples. No priors. Only vibes and a placeholder embedding.",
+        "reversed": "Someone finally clicked Analyse. The engine is still building.",
+    },
+    {
+        "name": "The False Positive",
+        "glyph": "🎯",
+        "upright": "Confidently wrong, beautifully formatted, and wearing a gold badge.",
+        "reversed": "It was right this time. Nobody will believe you.",
+    },
+    {
+        "name": "The Hinglish Hermit",
+        "glyph": "🪔",
+        "upright": "Speaks three languages, trusts none of the tokenizers.",
+        "reversed": "The complaint was in Hinglish. The model has left the chat.",
+    },
+    {
+        "name": "The Reviewer",
+        "glyph": "🧐",
+        "upright": "Upholds the model, overrules the label, and writes a note nobody reads.",
+        "reversed": "Approves everything before the chai gets cold. A true team player.",
+    },
+    {
+        "name": "Judgement",
+        "glyph": "⚖️",
+        "upright": "The card literally says Judgement. Approve responsibly.",
+        "reversed": "The gavel is ceremonial. The SQLite table is not.",
+    },
+    {
+        "name": "The GPU",
+        "glyph": "🔥",
+        "upright": "Fast, warm, and quietly expensive. A necessary evil.",
+        "reversed": "Out of memory. Please reduce batch size and expectations.",
+    },
+    {
+        "name": "The Null Hypothesis",
+        "glyph": "∅",
+        "upright": "There is no effect. There is only p-hacking and a deadline.",
+        "reversed": "p = 0.051. The court will allow one more epoch.",
+    },
+    {
+        "name": "The Golden Gavel",
+        "glyph": "🔨",
+        "upright": "All approvals, no appeals. The queue fears you.",
+        "reversed": "You approved a typo. It is now canonical training data.",
+    },
+    {
+        "name": "The Cold Case",
+        "glyph": "🗄️",
+        "upright": "Filed under: later. Later has become a permanent address.",
+        "reversed": "A reviewer opened it. The red string is back.",
+    },
+    {
+        "name": "The Prompt",
+        "glyph": "💬",
+        "upright": "Ask again after a retrain. The answer will be differently confident.",
+        "reversed": "You changed one word. The entire category changed with it.",
+    },
+)
+
+MENTALIST_QUOTES: tuple[str, ...] = (
+    "You didn't come here for a legal answer. You came to see if the machine would blink first. It didn't.",
+    "I see a card. It is the False Positive. It is always the False Positive.",
+    "The first rule of Judex: the model is not the judge. The second rule: neither are you.",
+    "You clicked a dot. Somewhere, a probability moved by 0.0001. That was me.",
+    "There are 358 sections. You have read three. I know which three.",
+    "The review queue is never truly empty. It is only waiting.",
+    "Not all who wander are lost. Some are just looking for the Contact page.",
+    "I predicted you would click this. Confidence: 51%. Runner-up: close the tab.",
+    "You want certainty. I can give you a percentage. That is not the same thing.",
+    "The gavel is ceremonial. So is the dashboard. The feedback is real.",
+    "I would tell you the answer, but the evaluator set aside a held-out set and now nobody trusts anyone.",
+    "This is not a hallucination. It is a carefully curated low-confidence possibility.",
+)
+
+
+def render_model_tarot() -> None:
+    """A small morale-boosting tarot deck for admins. Not a model card."""
+    with st.expander("🔮 Model tarot · draw a card", expanded=False):
+        st.caption(
+            "For morale only. The tarot has not been evaluated on a held-out set, "
+            "and its confidence intervals are decorative."
+        )
+        if st.button("Draw a card", key="draw_model_tarot", use_container_width=True):
+            card = random.choice(TAROT_CARDS)
+            orientation = random.choice(("Upright", "Reversed"))
+            st.session_state["model_tarot_draw"] = (card, orientation)
+        draw = st.session_state.get("model_tarot_draw")
+        if not draw:
+            st.caption("The deck is shuffled. The model is nervous.")
+            return
+        card, orientation = draw
+        reading = card["upright"] if orientation == "Upright" else card["reversed"]
+        st.markdown(
+            f"""
+            <div class='tarot-card'>
+              <div class='tarot-glyph'>{card['glyph']}</div>
+              <div class='tarot-name'>{card['name']}</div>
+              <div class='tarot-orientation'>{orientation}</div>
+              <div class='tarot-reading'>{reading}</div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+
+def render_mentalist_easter_egg() -> None:
+    """A barely visible dot at the bottom of the superadmin console."""
+    st.markdown(
+        "<div style='text-align:center; color:rgba(194,205,226,.35); font-family:DM Mono,monospace; "
+        "font-size:.6rem; letter-spacing:.2em; margin-top:1.4rem;'>SYSTEM INTEGRITY CHECK</div>",
+        unsafe_allow_html=True,
+    )
+    if st.button("·", key="mentalist_dot"):
+        st.session_state["mentalist_quote"] = random.choice(MENTALIST_QUOTES)
+    quote = st.session_state.get("mentalist_quote")
+    if quote:
+        st.markdown(f"<div class='mentalist-quote'>{quote}</div>", unsafe_allow_html=True)
+
+
+def _stamp_for_action(target_status: str, audit_action: str) -> tuple[str, str]:
+    if audit_action == "feedback_final_judgment":
+        return "FINAL JUDGMENT", "gold"
+    if target_status == "approved":
+        return "APPROVED", "approved"
+    if target_status == "rejected":
+        return "OVERRULED", "rejected"
+    return "SUSPENDED", "pending"
+
+
+def render_justice_stamp() -> None:
+    """Show the big rubber stamp after a review action reruns the app."""
+    stamp = st.session_state.pop("_justice_stamp", None)
+    if not stamp:
+        return
+    label, tone = stamp
+    st.markdown(
+        f"<div class='stamp-row'><div class='justice-stamp {tone}'>{label}</div></div>",
+        unsafe_allow_html=True,
+    )
+
+
+def _new_bns_game_question() -> None:
+    cases = load_bns_game_cases()
+    if not cases:
+        st.session_state["bns_game_question"] = None
+        return
+    seen = st.session_state.setdefault("bns_game_seen", [])
+    remaining = [index for index in range(len(cases)) if index not in seen]
+    if not remaining:
+        seen.clear()
+        remaining = list(range(len(cases)))
+    chosen = random.choice(remaining)
+    seen.append(chosen)
+    complaint, correct = cases[chosen]
+
+    # Prefer distractors from the other held-out examples, then fill from the
+    # catalogue if a tiny test file does not provide three unique alternatives.
+    case_sections = list(dict.fromkeys(section for _, section in cases if section != correct))
+    random.shuffle(case_sections)
+    options = [correct] + case_sections[:3]
+    if len(options) < 4:
+        catalogue_pool = [number for number in SECTION_BY_NUMBER if number not in options]
+        random.shuffle(catalogue_pool)
+        options.extend(catalogue_pool[: 4 - len(options)])
+    random.shuffle(options)
+    st.session_state["bns_game_question"] = {
+        "complaint": complaint,
+        "correct": correct,
+        "options": options,
+        "round": int(st.session_state.get("bns_game_round", 0)),
+    }
+    st.session_state["bns_game_result"] = None
+
+
+def render_bns_game(auth: AdminAuthRepository, username: str) -> None:
+    """Guess-the-section trainer using held-out evaluation complaints."""
+    st.markdown("#### 🎯 Guess the BNS Section")
+    st.caption(
+        "One held-out complaint, four possible sections. This is a memory warm-up, "
+        "not a training signal — the answers never enter the model."
+    )
+    if not load_bns_game_cases():
+        st.error("The held-out game file is missing or empty.")
+        return
+    if st.session_state.get("bns_game_question") is None:
+        _new_bns_game_question()
+    question = st.session_state.get("bns_game_question")
+    if question is None:
+        return
+
+    st.info(question["complaint"])
+    result = st.session_state.get("bns_game_result")
+    if result is None:
+        labels = [
+            f"Section {number} — {SECTION_BY_NUMBER[number].title}"
+            for number in question["options"]
+        ]
+        choice = st.radio(
+            "Which section fits this complaint?",
+            labels,
+            index=None,
+            key=f"bns_game_answer_{question['round']}",
+        )
+        if st.button(
+            "Lock answer",
+            key=f"bns_game_lock_{question['round']}",
+            disabled=choice is None,
+            use_container_width=True,
+        ):
+            selected = question["options"][labels.index(choice)]
+            correct = selected == question["correct"]
+            auth.record_game_result(username, correct)
+            model_guess = game_matcher().rank(question["complaint"], limit=1)
+            model_text = (
+                f"Section {model_guess[0].section.number} — {model_guess[0].section.title} "
+                f"({model_guess[0].confidence}% evidence)"
+                if model_guess
+                else "no section lead"
+            )
+            st.session_state["bns_game_result"] = {
+                "selected": selected,
+                "correct": correct,
+                "model": model_text,
+            }
+            st.rerun()
+    else:
+        correct_section = SECTION_BY_NUMBER[question["correct"]]
+        if result["correct"]:
+            st.success(
+                f"Correct — Section {correct_section.number}: {correct_section.title}. "
+                "The gavel is pleased."
+            )
+        else:
+            selected_section = SECTION_BY_NUMBER[result["selected"]]
+            st.warning(
+                f"Not quite. You picked Section {selected_section.number}: {selected_section.title}. "
+                f"The answer is Section {correct_section.number}: {correct_section.title}."
+            )
+        st.caption(f"The model's own guess: {result['model']}.")
+        if st.button("Next case", key=f"bns_game_next_{question['round']}", use_container_width=True):
+            st.session_state["bns_game_round"] = int(question["round"]) + 1
+            _new_bns_game_question()
+            st.rerun()
+
+    st.divider()
+    stats = auth.game_stats(username)
+    played = int(stats["played"]) if stats else 0
+    correct_count = int(stats["correct"]) if stats else 0
+    best = int(stats["best_streak"]) if stats else 0
+    score_cols = st.columns(3)
+    score_cols[0].metric("Your answers", played)
+    score_cols[1].metric("Correct", f"{correct_count}/{played}" if played else "0/0")
+    score_cols[2].metric("Best streak", best)
+    leaders = auth.game_leaderboard(limit=8)
+    if leaders:
+        st.caption("Scoreboard · Review Queue")
+        st.dataframe(
+            pd.DataFrame(
+                [
+                    {
+                        "Player": admin_display_name(row["username"]),
+                        "Correct": int(row["correct"]),
+                        "Played": int(row["played"]),
+                        "Best streak": int(row["best_streak"]),
+                    }
+                    for row in leaders
+                ]
+            ),
+            hide_index=True,
+            use_container_width=True,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Superadmin What-if Lab
+# ---------------------------------------------------------------------------
+
+WHAT_IF_CASES_PATH = ROOT / "tests" / "data" / "evaluation_cases.csv"
+
+
+@st.cache_resource(show_spinner=False)
+def lab_topic_classifier() -> TopicClassifier:
+    """Build the complaint classifier once for the sandbox harness."""
+    return TopicClassifier()
+
+
+@st.cache_data(show_spinner=False)
+def what_if_report(
+    rule_weight: float,
+    semantic_weight: float,
+    learned_weight: float,
+    classifier_weight: float,
+    min_confidence: int,
+    runner_up_gap: int,
+) -> tuple[dict[str, float | int], tuple[dict[str, object], ...]]:
+    """Evaluate a temporary scoring profile on the 23 held-out section cases.
+
+    Nothing here writes to the production matcher, the feedback database, or
+    the cached live engine.
+    """
+    if not WHAT_IF_CASES_PATH.exists():
+        return {}, ()
+    rows: list[dict[str, str]] = []
+    with open(WHAT_IF_CASES_PATH, "r", encoding="utf-8", newline="") as source:
+        rows = list(csv.DictReader(source))
+    matcher = BNSMatcher(
+        profile=ScoringProfile(
+            rule_weight=float(rule_weight),
+            semantic_weight=float(semantic_weight),
+            learned_weight=float(learned_weight),
+            classifier_weight=float(classifier_weight),
+            min_confidence=int(min_confidence),
+            runner_up_gap=int(runner_up_gap),
+        )
+    )
+    classifier = lab_topic_classifier()
+    classifier_sections = {item.name: item.section_numbers for item in CLASSIFIERS}
+    case_rows: list[dict[str, object]] = []
+    top_1_hits = top_3_hits = uncertain = uncertain_hits = 0
+    for row in rows:
+        complaint = (row.get("complaint") or "").strip()
+        section = (row.get("section") or "").strip()
+        if not complaint or not section.isdigit():
+            continue
+        expected = int(section)
+        probabilities = classifier.probabilities(complaint)
+        ranked = matcher.rank(
+            complaint,
+            limit=3,
+            classifier_probabilities=probabilities,
+            classifier_sections=classifier_sections,
+        )
+        if not ranked:
+            continue
+        predicted = ranked[0].section.number
+        top_1 = predicted == expected
+        top_3 = expected in {item.section.number for item in ranked}
+        confident = matcher.is_confident(ranked[0], ranked[1] if len(ranked) > 1 else None)
+        top_1_hits += int(top_1)
+        top_3_hits += int(top_3)
+        uncertain += int(not confident)
+        uncertain_hits += int((not confident) and top_1)
+        case_rows.append(
+            {
+                "Complaint": complaint,
+                "Expected": f"Section {expected}",
+                "Model top": f"Section {predicted} — {ranked[0].section.title}",
+                "Top-1": "✓" if top_1 else "✗",
+                "Top-3": "✓" if top_3 else "✗",
+                "Confident": "Yes" if confident else "No",
+            }
+        )
+    total = len(case_rows)
+    summary: dict[str, float | int] = {
+        "total": total,
+        "top1": top_1_hits / total if total else 0.0,
+        "top3": top_3_hits / total if total else 0.0,
+        "uncertain": uncertain / total if total else 0.0,
+        "uncertain_correct": uncertain_hits / uncertain if uncertain else 0.0,
+    }
+    return summary, tuple(case_rows)
+
+
+def render_what_if_lab() -> None:
+    """Superadmin-only sandbox for weights and confidence gates."""
+    with st.expander("🧪 What-if Lab · tweak the ranking, break nothing", expanded=False):
+        st.caption(
+            "Runs a temporary matcher against the same 23 held-out section cases used "
+            "by the evaluation board. This sandbox adds category routing to every case, "
+            "so its baseline can differ slightly from the production evaluation."
+        )
+        st.markdown("**Scoring weights**")
+        weight_cols = st.columns(4)
+        rule_weight = weight_cols[0].slider("Rules", 0.0, 1.0, 0.54, 0.01, key="lab_rule")
+        semantic_weight = weight_cols[1].slider(
+            "Semantic", 0.0, 1.0, 0.18, 0.01, key="lab_semantic"
+        )
+        learned_weight = weight_cols[2].slider(
+            "Learned", 0.0, 1.0, 0.16, 0.01, key="lab_learned"
+        )
+        classifier_weight = weight_cols[3].slider(
+            "Category", 0.0, 1.0, 0.12, 0.01, key="lab_classifier"
+        )
+        threshold_cols = st.columns(2)
+        min_confidence = threshold_cols[0].slider(
+            "Confidence floor", 0, 90, 50, 1, key="lab_floor",
+            help="Below this score, Judex withholds a confident section result.",
+        )
+        runner_up_gap = threshold_cols[1].slider(
+            "Runner-up gap", 0, 30, 7, 1, key="lab_gap",
+            help="A result closer than this to the runner-up is treated as ambiguous.",
+        )
+        weight_sum = rule_weight + semantic_weight + learned_weight + classifier_weight
+        st.caption(f"Weight sum: {weight_sum:.2f}. Production defaults sum to 1.00.")
+        run_col, reset_col = st.columns([2, 1])
+        if run_col.button("Run what-if experiment", key="run_what_if", use_container_width=True):
+            st.session_state["what_if_profile"] = (
+                round(rule_weight, 2),
+                round(semantic_weight, 2),
+                round(learned_weight, 2),
+                round(classifier_weight, 2),
+                int(min_confidence),
+                int(runner_up_gap),
+            )
+        if reset_col.button("Clear result", key="clear_what_if", use_container_width=True):
+            st.session_state.pop("what_if_profile", None)
+        profile = st.session_state.get("what_if_profile")
+        if not profile:
+            st.info("Set the sliders and run an experiment. Production is untouched.")
+            return
+        with st.spinner("Running the sandbox against 23 held-out cases..."):
+            summary, case_rows = what_if_report(*profile)
+            baseline, _ = what_if_report(0.54, 0.18, 0.16, 0.12, 50, 7)
+        if not summary:
+            st.error("The held-out sandbox file is missing or empty.")
+            return
+        st.caption(
+            "Showing profile "
+            f"rules {profile[0]:.2f} · semantic {profile[1]:.2f} · learned {profile[2]:.2f} · "
+            f"category {profile[3]:.2f} · floor {profile[4]} · gap {profile[5]}."
+        )
+        metrics = st.columns(5)
+        metrics[0].metric(
+            "Top-1",
+            f"{summary['top1']:.1%}",
+            delta=f"{(summary['top1'] - baseline.get('top1', 0)) * 100:+.1f} pts",
+        )
+        metrics[1].metric(
+            "Top-3",
+            f"{summary['top3']:.1%}",
+            delta=f"{(summary['top3'] - baseline.get('top3', 0)) * 100:+.1f} pts",
+        )
+        metrics[2].metric("Cases", int(summary["total"]))
+        metrics[3].metric(
+            "Uncertain",
+            f"{summary['uncertain']:.1%}",
+            delta=f"{(summary['uncertain'] - baseline.get('uncertain', 0)) * 100:+.1f} pts",
+            delta_color="inverse",
+        )
+        metrics[4].metric(
+            "Correct when uncertain",
+            f"{summary['uncertain_correct']:.1%}",
+        )
+        st.dataframe(pd.DataFrame(case_rows), hide_index=True, use_container_width=True)
+        st.caption(
+            "Sandbox only. These sliders do not modify BNSMatcher defaults, the live "
+            "engine, or the feedback database."
+        )
 
 
 def render_match(match: Match, rank: int) -> None:
@@ -567,9 +1116,16 @@ def _render_feedback_card(
         )
         cols = st.columns(len(actions))
         for col, (label, target_status, audit_action) in zip(cols, actions):
-            if col.button(label, key=f"{key_prefix}_{target_status}_{row['id']}", use_container_width=True):
+            if col.button(
+                label,
+                key=f"{key_prefix}_{audit_action}_{row['id']}",
+                use_container_width=True,
+            ):
                 repository.set_status(row["id"], target_status)
                 auth.audit(username, audit_action, f"feedback_id={row['id']}")
+                st.session_state["_justice_stamp"] = _stamp_for_action(
+                    target_status, audit_action
+                )
                 st.rerun()
         if allow_edit:
             with st.expander(f"Correct labels before approving #{row['id']}"):
@@ -618,6 +1174,74 @@ def _render_feedback_card(
                         f"feedback_id={row['id']}",
                     )
                     st.rerun()
+
+
+def _render_note_card(
+    note,
+    auth: AdminAuthRepository,
+    username: str,
+    superuser: bool,
+    can_curate: bool,
+    reaction_counts: dict[tuple[int, str], int],
+    my_reactions: set[tuple[int, str]],
+) -> None:
+    """Render one Note Wall card with reactions, pinning, and deletion."""
+    note_id = int(note["id"])
+    author_id = note["author"]
+    author_label = admin_display_name(author_id)
+    with st.container(border=True):
+        if note["pinned"]:
+            st.markdown("<div class='pinned-label'>📌 Pinned evidence</div>", unsafe_allow_html=True)
+        st.caption(f"{author_label} ({author_id}) · {note['created_at']}")
+        st.write(note["content"])
+
+        if can_curate:
+            reaction_cols = st.columns(len(NOTE_REACTIONS))
+            for index, emoji in enumerate(NOTE_REACTIONS):
+                key = (note_id, emoji)
+                count = reaction_counts.get(key, 0)
+                active = key in my_reactions
+                label = f"{emoji} {count}" if count else emoji
+                if reaction_cols[index].button(
+                    label,
+                    key=f"note_react_{note_id}_{index}",
+                    type="primary" if active else "secondary",
+                    use_container_width=True,
+                    help="Click to remove your reaction." if active else f"React with {emoji}.",
+                ):
+                    ok, msg = auth.toggle_note_reaction(note_id, username, emoji)
+                    if ok:
+                        st.rerun()
+                    else:
+                        st.error(msg)
+        else:
+            visible = [
+                f"{emoji} {reaction_counts[(note_id, emoji)]}"
+                for emoji in NOTE_REACTIONS
+                if reaction_counts.get((note_id, emoji))
+            ]
+            st.caption(" ".join(visible) if visible else "No reactions yet.")
+
+        action_cols = st.columns([2, 1])
+        if can_curate:
+            pin_label = "📌 Unpin from board" if note["pinned"] else "📌 Pin to evidence board"
+            if action_cols[0].button(
+                pin_label,
+                key=f"pin_note_{note_id}",
+                use_container_width=True,
+            ):
+                ok, msg = auth.set_note_pinned(note_id, username, not bool(note["pinned"]))
+                if ok:
+                    st.rerun()
+                else:
+                    st.error(msg)
+        if author_id == username or superuser:
+            if action_cols[1].button("Delete", key=f"delete_note_{note_id}", use_container_width=True):
+                ok, msg = auth.delete_note(note_id, username, is_super=superuser)
+                if ok:
+                    st.rerun()
+                else:
+                    st.error(msg)
 
 
 def _download_csv(label: str, rows: list[dict], file_name: str, key: str) -> None:
@@ -709,6 +1333,8 @@ def render_admin_workspace(
         unsafe_allow_html=True,
     )
 
+    render_justice_stamp()
+
     tab_names = [
         "Overview",
         f"Review Queue ({pending_count})",
@@ -725,8 +1351,13 @@ def render_admin_workspace(
 
     with tab_overview:
         render_admin_overview(repository)
+        if role_at_least(role, "admin"):
+            render_model_tarot()
 
     with tab_queue:
+        if role_at_least(role, "admin"):
+            with st.expander("🎯 Guess the BNS Section · held-out training game", expanded=False):
+                render_bns_game(auth, username)
         queue_search = st.text_input(
             "Search review queue",
             key="queue_search_input",
@@ -774,16 +1405,21 @@ def render_admin_workspace(
                     st.success(f"Rejected {changed} item(s).")
                     st.rerun()
             st.caption(f"Showing {len(pending_rows)} pending item(s).")
+            queue_actions = [
+                ("🔨 APPROVED", "approved", "feedback_approved"),
+                ("⚖️ OVERRULED", "rejected", "feedback_rejected"),
+            ]
+            if superuser:
+                queue_actions.append(
+                    ("🏛️ FINAL JUDGMENT", "approved", "feedback_final_judgment")
+                )
             for row in pending_rows:
                 _render_feedback_card(
                     row,
                     repository,
                     auth,
                     username,
-                    actions=(
-                        ("Approve for training", "approved", "feedback_approved"),
-                        ("Reject", "rejected", "feedback_rejected"),
-                    ),
+                    actions=tuple(queue_actions),
                     key_prefix="queue",
                     allow_edit=role_at_least(role, "admin"),
                 )
@@ -848,13 +1484,13 @@ def render_admin_workspace(
         else:
             next_actions = (
                 (
-                    ("Move to pending", "pending", "feedback_requeued"),
-                    ("Reject", "rejected", "feedback_rejected"),
+                    ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
+                    ("⚖️ OVERRULED", "rejected", "feedback_rejected"),
                 )
                 if filter_status == "approved"
                 else (
-                    ("Approve for training", "approved", "feedback_approved"),
-                    ("Move to pending", "pending", "feedback_requeued"),
+                    ("🔨 APPROVED", "approved", "feedback_approved"),
+                    ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
                 )
             )
             for row in history_rows:
@@ -955,8 +1591,12 @@ def render_admin_workspace(
             st.caption("No audit events recorded yet.")
 
     with tab_notes:
-        st.subheader("Shared Admin Notes")
-        st.caption("Open board for all admins and reviewers to share updates, decisions, or reminders.")
+        can_curate_notes = role_at_least(role, "admin")
+        st.subheader("The Note Wall")
+        st.caption(
+            "Open board for admins and reviewers. Administrators can pin evidence and react; "
+            "everyone can read the paper trail."
+        )
         with st.form("add_admin_note_form", clear_on_submit=True):
             note_text = st.text_area(
                 "New note",
@@ -976,19 +1616,42 @@ def render_admin_workspace(
         if not notes:
             st.info("No notes yet. Post the first one above.")
         else:
+            note_ids = [int(note["id"]) for note in notes]
+            reaction_rows = auth.note_reactions(note_ids)
+            reaction_counts: dict[tuple[int, str], int] = {}
+            my_reactions: set[tuple[int, str]] = set()
+            for reaction in reaction_rows:
+                key = (int(reaction["note_id"]), str(reaction["emoji"]))
+                reaction_counts[key] = reaction_counts.get(key, 0) + 1
+                if reaction["username"] == username:
+                    my_reactions.add(key)
+
+            pinned_notes = [note for note in notes if note["pinned"]]
+            if pinned_notes:
+                st.markdown(
+                    """
+                    <div class='evidence-head'>
+                      <div class='red-string'></div>
+                      <div class='evidence-title'><span class='evidence-pin'></span>Evidence Board</div>
+                      <div class='evidence-sub'>Pinned by an administrator. The red string is load-bearing.</div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+                for note in pinned_notes:
+                    _render_note_card(
+                        note, auth, username, superuser, can_curate_notes,
+                        reaction_counts, my_reactions,
+                    )
+                st.markdown("---")
+
             for note in notes:
-                author_id = note["author"]
-                author_label = admin_display_name(author_id)
-                with st.container(border=True):
-                    st.caption(f"{author_label} ({author_id}) · {note['created_at']}")
-                    st.write(note["content"])
-                    if author_id == username or superuser:
-                        if st.button("Delete", key=f"delete_note_{note['id']}"):
-                            ok, msg = auth.delete_note(int(note["id"]), username, is_super=superuser)
-                            if ok:
-                                st.rerun()
-                            else:
-                                st.error(msg)
+                if note["pinned"]:
+                    continue
+                _render_note_card(
+                    note, auth, username, superuser, can_curate_notes,
+                    reaction_counts, my_reactions,
+                )
 
     if tab_super is not None:
         with tab_super:
@@ -1055,6 +1718,9 @@ def render_admin_workspace(
                         st.error(msg)
 
             st.divider()
+            render_what_if_lab()
+
+            st.divider()
             st.subheader("Data & audit exports")
             export_col, maintenance_col = st.columns(2)
             with export_col:
@@ -1092,6 +1758,7 @@ def render_admin_workspace(
                 f"System snapshot: {len(SECTIONS)} BNS sections · {len(CLASSIFIERS)} complaint "
                 f"categories · {len(load_curated_training())} curated training examples."
             )
+            render_mentalist_easter_egg()
 
 
 def render_about_popover() -> None:

@@ -78,6 +78,10 @@ NAMED_ADMINS = ADMIN_DIRECTORY
 
 ROLE_RANK = {"reviewer": 1, "admin": 2, "superadmin": 3}
 
+#: Emoji palette for the admin Note Wall. Kept here so the repository rejects
+#: arbitrary values even if the UI is changed later.
+NOTE_REACTIONS = ("⚖️", "🔨", "☕", "😂", "👀", "🚩")
+
 
 def _normalise_username(username: str) -> str:
     return (username or "").strip().lower()
@@ -445,12 +449,47 @@ class AdminAuthRepository:
                     id {pk},
                     author TEXT NOT NULL,
                     content TEXT NOT NULL,
+                    pinned INTEGER NOT NULL DEFAULT 0,
                     created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS admin_note_reactions (
+                    id {pk},
+                    note_id INTEGER NOT NULL,
+                    username TEXT NOT NULL,
+                    emoji TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS admin_game_scores (
+                    username TEXT PRIMARY KEY,
+                    played INTEGER NOT NULL DEFAULT 0,
+                    correct INTEGER NOT NULL DEFAULT 0,
+                    streak INTEGER NOT NULL DEFAULT 0,
+                    best_streak INTEGER NOT NULL DEFAULT 0,
+                    updated_at TEXT NOT NULL
                 );
                 """
             )
+            connection.execute(
+                """CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_note_reaction_unique
+                   ON admin_note_reactions (note_id, username, emoji)"""
+            )
             if self._is_postgres:
+                # Existing deployments may predate the evidence-board pin.
+                try:
+                    connection.execute(
+                        "ALTER TABLE admin_notes ADD COLUMN IF NOT EXISTS pinned INTEGER NOT NULL DEFAULT 0"
+                    )
+                except Exception:
+                    pass
                 return
+            note_columns = {
+                row["name"]
+                for row in connection.execute("PRAGMA table_info(admin_notes)").fetchall()
+            }
+            if "pinned" not in note_columns:
+                connection.execute(
+                    "ALTER TABLE admin_notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0"
+                )
             schema_row = connection.execute(
                 "SELECT sql FROM sqlite_master WHERE type='table' AND name='admin_users'"
             ).fetchone()
@@ -925,10 +964,144 @@ class AdminAuthRepository:
         return True, "Note posted."
 
     def list_notes(self, limit: int = 100) -> list[Any]:
-        """Return shared admin notes, newest first."""
+        """Return shared admin notes, pinned evidence first, then newest."""
         with self._connect() as connection:
             return connection.execute(
-                "SELECT id, author, content, created_at FROM admin_notes ORDER BY id DESC LIMIT ?",
+                """SELECT id, author, content, pinned, created_at
+                   FROM admin_notes ORDER BY pinned DESC, id DESC LIMIT ?""",
+                (max(1, int(limit)),),
+            ).fetchall()
+
+    def set_note_pinned(
+        self, note_id: int, actor: str, pinned: bool = True
+    ) -> tuple[bool, str]:
+        """Pin or unpin a note on the evidence board (admin and above)."""
+        normalized = _normalise_username(actor)
+        actor_role = self.get_active_role(normalized)
+        if not role_at_least(actor_role, "admin"):
+            return False, "Only administrators can pin notes to the evidence board."
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE admin_notes SET pinned = ? WHERE id = ?",
+                (1 if pinned else 0, int(note_id)),
+            )
+            if cursor.rowcount == 0:
+                return False, "Note not found."
+        self.audit(normalized, "note_pinned" if pinned else "note_unpinned", f"note_id={note_id}")
+        return True, "Pinned to the evidence board." if pinned else "Removed from the evidence board."
+
+    def toggle_note_reaction(
+        self, note_id: int, actor: str, emoji: str
+    ) -> tuple[bool, str]:
+        """Add or remove one emoji reaction on a note (admin and above)."""
+        normalized = _normalise_username(actor)
+        actor_role = self.get_active_role(normalized)
+        if not role_at_least(actor_role, "admin"):
+            return False, "Only administrators can react on the Note Wall."
+        if emoji not in NOTE_REACTIONS:
+            return False, "Unsupported reaction."
+        with self._connect() as connection:
+            note = connection.execute(
+                "SELECT 1 FROM admin_notes WHERE id = ?", (int(note_id),)
+            ).fetchone()
+            if not note:
+                return False, "Note not found."
+            existing = connection.execute(
+                """SELECT id FROM admin_note_reactions
+                   WHERE note_id = ? AND username = ? AND emoji = ?""",
+                (int(note_id), normalized, emoji),
+            ).fetchone()
+            if existing:
+                connection.execute(
+                    "DELETE FROM admin_note_reactions WHERE id = ?", (existing["id"],)
+                )
+                return True, "Reaction removed."
+            connection.execute(
+                """INSERT INTO admin_note_reactions (note_id, username, emoji, created_at)
+                   VALUES (?, ?, ?, ?)""",
+                (int(note_id), normalized, emoji, self._now().isoformat()),
+            )
+        return True, "Reaction added."
+
+    def note_reactions(self, note_ids: list[int]) -> list[Any]:
+        """Return every reaction for the given notes, oldest first."""
+        ids = [int(note_id) for note_id in note_ids]
+        if not ids:
+            return []
+        placeholders = ",".join("?" for _ in ids)
+        with self._connect() as connection:
+            return connection.execute(
+                f"""SELECT note_id, username, emoji FROM admin_note_reactions
+                    WHERE note_id IN ({placeholders}) ORDER BY created_at ASC""",
+                ids,
+            ).fetchall()
+
+    def record_game_result(self, username: str, correct: bool) -> tuple[bool, str]:
+        """Persist one Guess-the-BNS-Section answer for the Review Queue board."""
+        normalized = _normalise_username(username)
+        if not normalized:
+            return False, "A signed-in account is required."
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT played, correct, streak, best_streak FROM admin_game_scores WHERE username = ?",
+                (normalized,),
+            ).fetchone()
+            if row:
+                played = int(row["played"]) + 1
+                correct_count = int(row["correct"]) + int(bool(correct))
+                streak = int(row["streak"]) + 1 if correct else 0
+                best_streak = max(int(row["best_streak"]), streak)
+                connection.execute(
+                    """UPDATE admin_game_scores
+                       SET played = ?, correct = ?, streak = ?, best_streak = ?, updated_at = ?
+                       WHERE username = ?""",
+                    (
+                        played,
+                        correct_count,
+                        streak,
+                        best_streak,
+                        self._now().isoformat(),
+                        normalized,
+                    ),
+                )
+            else:
+                played = 1
+                correct_count = int(bool(correct))
+                streak = 1 if correct else 0
+                best_streak = streak
+                connection.execute(
+                    """INSERT INTO admin_game_scores
+                       (username, played, correct, streak, best_streak, updated_at)
+                       VALUES (?, ?, ?, ?, ?, ?)""",
+                    (
+                        normalized,
+                        played,
+                        correct_count,
+                        streak,
+                        best_streak,
+                        self._now().isoformat(),
+                    ),
+                )
+        return True, "Score recorded."
+
+    def game_stats(self, username: str) -> Any:
+        """Return the signed-in player's game record, if they have played."""
+        normalized = _normalise_username(username)
+        with self._connect() as connection:
+            return connection.execute(
+                """SELECT username, played, correct, streak, best_streak, updated_at
+                   FROM admin_game_scores WHERE username = ?""",
+                (normalized,),
+            ).fetchone()
+
+    def game_leaderboard(self, limit: int = 20) -> list[Any]:
+        """Return the Review Queue scoreboard, most correct answers first."""
+        with self._connect() as connection:
+            return connection.execute(
+                """SELECT username, played, correct, streak, best_streak, updated_at
+                   FROM admin_game_scores
+                   ORDER BY correct DESC, best_streak DESC, played ASC
+                   LIMIT ?""",
                 (max(1, int(limit)),),
             ).fetchall()
 
@@ -948,6 +1121,9 @@ class AdminAuthRepository:
                 return False, "Note not found."
             if not superuser and row["author"] != normalized:
                 return False, "Only the author or superadmin can delete this note."
+            connection.execute(
+                "DELETE FROM admin_note_reactions WHERE note_id = ?", (int(note_id),)
+            )
             connection.execute("DELETE FROM admin_notes WHERE id = ?", (int(note_id),))
         self.audit(normalized, "note_deleted", f"note_id={note_id}")
         return True, "Note deleted."
