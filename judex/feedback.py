@@ -1237,16 +1237,29 @@ class AdminAuthRepository:
             )
 
     def get_feature_flags(self) -> dict[str, bool]:
-        """Return the persisted on/off state of the optional fun features."""
+        """Return the persisted on/off state of the optional fun features.
+
+        Reads are resilient: if the database is unavailable or the
+        ``admin_meta`` table cannot be queried (for example a bare ``%`` LIKE
+        wildcard is mis-parsed by the PostgreSQL driver), fall back to the
+        built-in defaults so the Control Room keeps working and every fun
+        extra stays enabled by default.
+        """
         flags = dict(FUN_FEATURE_DEFAULTS)
-        with self._connect() as connection:
-            rows = connection.execute(
-                "SELECT key, value FROM admin_meta WHERE key LIKE 'feature:%'"
-            ).fetchall()
-        for row in rows:
-            name = str(row["key"]).split(":", 1)[-1]
-            if name in flags:
-                flags[name] = str(row["value"]).strip() == "1"
+        try:
+            with self._connect() as connection:
+                rows = connection.execute(
+                    "SELECT key, value FROM admin_meta WHERE key LIKE ?",
+                    ("feature:%",),
+                ).fetchall()
+            for row in rows:
+                name = str(row["key"]).split(":", 1)[-1]
+                if name in flags:
+                    flags[name] = str(row["value"]).strip() == "1"
+        except Exception:
+            # Keep defaults (all fun features on) rather than breaking the
+            # admin workspace on a transient database error.
+            flags = dict(FUN_FEATURE_DEFAULTS)
         return flags
 
     def set_feature_flag(
@@ -1258,18 +1271,21 @@ class AdminAuthRepository:
         if not self.is_superadmin_actor(actor):
             return False, "Only the highest-authority administrator can change this setting."
         normalized = _normalise_username(actor)
-        with self._connect() as connection:
-            connection.execute(
-                "INSERT INTO admin_meta (key, value) VALUES (?, ?) "
-                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                (f"feature:{name}", "1" if enabled else "0"),
-            )
-        if normalized:
-            self.audit(
-                normalized,
-                "feature_toggled",
-                f"{name}={'on' if enabled else 'off'}",
-            )
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    "INSERT INTO admin_meta (key, value) VALUES (?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    (f"feature:{name}", "1" if enabled else "0"),
+                )
+            if normalized:
+                self.audit(
+                    normalized,
+                    "feature_toggled",
+                    f"{name}={'on' if enabled else 'off'}",
+                )
+        except Exception as exc:  # pragma: no cover - defensive DB fallback
+            return False, f"Could not persist toggle: {exc}"
         label = name.replace("_", " ").title()
         return True, f"{label} turned {'on' if enabled else 'off'}."
 
