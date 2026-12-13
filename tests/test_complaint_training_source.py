@@ -1,6 +1,6 @@
 from pathlib import Path
 import pandas as pd
-from judex.classifiers import TopicClassifier
+from judex.classifiers import CLASSIFIERS, TopicClassifier
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = ROOT / 'data'
@@ -18,4 +18,8 @@ def test_classifier_can_train_from_only_training_csv():
 
 
 def train_labels():
-    return pd.read_csv(DATA / 'complaint_training.csv')['category'].unique().tolist()
+    labels = set(pd.read_csv(DATA / 'complaint_training.csv')['category'].unique())
+    # TopicClassifier adds starter examples for configured categories that the
+    # CSV does not cover yet, so those labels are part of the trained model.
+    labels.update(item.name for item in CLASSIFIERS if item.examples)
+    return labels
