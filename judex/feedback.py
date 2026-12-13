@@ -82,6 +82,17 @@ ROLE_RANK = {"reviewer": 1, "admin": 2, "superadmin": 3}
 #: arbitrary values even if the UI is changed later.
 NOTE_REACTIONS = ("⚖️", "🔨", "☕", "😂", "👀", "🚩")
 
+#: Optional extras that the superadmin can turn off from the console. They are
+#: stored in ``admin_meta`` and default to on so existing deployments keep the
+#: same behaviour until a toggle is deliberately changed.
+FUN_FEATURE_DEFAULTS: dict[str, bool] = {
+    "model_tarot": True,
+    "bns_game": True,
+    "note_wall": True,
+    "rubber_stamps": True,
+    "mentalist": True,
+}
+
 
 def _normalise_username(username: str) -> str:
     return (username or "").strip().lower()
@@ -1224,6 +1235,43 @@ class AdminAuthRepository:
                 "INSERT INTO admin_audit_log (username, action, details, created_at) VALUES (?, ?, ?, ?)",
                 (username, action, details, self._now().isoformat()),
             )
+
+    def get_feature_flags(self) -> dict[str, bool]:
+        """Return the persisted on/off state of the optional fun features."""
+        flags = dict(FUN_FEATURE_DEFAULTS)
+        with self._connect() as connection:
+            rows = connection.execute(
+                "SELECT key, value FROM admin_meta WHERE key LIKE 'feature:%'"
+            ).fetchall()
+        for row in rows:
+            name = str(row["key"]).split(":", 1)[-1]
+            if name in flags:
+                flags[name] = str(row["value"]).strip() == "1"
+        return flags
+
+    def set_feature_flag(
+        self, name: str, enabled: bool, actor: str | None = None
+    ) -> tuple[bool, str]:
+        """Persist a fun-feature toggle and record the change in the audit log."""
+        if name not in FUN_FEATURE_DEFAULTS:
+            return False, "Unknown feature toggle."
+        if not self.is_superadmin_actor(actor):
+            return False, "Only the highest-authority administrator can change this setting."
+        normalized = _normalise_username(actor)
+        with self._connect() as connection:
+            connection.execute(
+                "INSERT INTO admin_meta (key, value) VALUES (?, ?) "
+                "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"feature:{name}", "1" if enabled else "0"),
+            )
+        if normalized:
+            self.audit(
+                normalized,
+                "feature_toggled",
+                f"{name}={'on' if enabled else 'off'}",
+            )
+        label = name.replace("_", " ").title()
+        return True, f"{label} turned {'on' if enabled else 'off'}."
 
     def authenticate(self, username: str, password: str) -> tuple[bool, str | None, str]:
         username = username.strip().lower()

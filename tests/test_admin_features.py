@@ -46,6 +46,26 @@ def test_reviewers_cannot_pin_or_react(tmp_path) -> None:
     assert not repo.toggle_note_reaction(note_id, "reviewer1", "👀")[0]
 
 
+def test_fun_feature_flags_default_on_and_persist(tmp_path) -> None:
+    repo = _repository(tmp_path)
+    assert all(repo.get_feature_flags().values())
+
+    assert not repo.set_feature_flag("model_tarot", False, actor="admin1")[0]
+    assert not repo.set_feature_flag("model_tarot", False)[0]
+    assert repo.set_feature_flag("model_tarot", False, actor="admin0")[0]
+    assert repo.set_feature_flag("mentalist", False, actor="admin0")[0]
+
+    fresh = AdminAuthRepository(tmp_path / "judex_features.db")
+    flags = fresh.get_feature_flags()
+    assert flags["model_tarot"] is False
+    assert flags["mentalist"] is False
+    assert flags["bns_game"] is True
+
+    assert not fresh.set_feature_flag("not_a_feature", True)[0]
+    actions = [row["action"] for row in fresh.audit_logs(limit=10)]
+    assert actions.count("feature_toggled") == 2
+
+
 def test_scoring_profile_controls_confidence_gate() -> None:
     match = Match(
         section=SECTIONS[0],

@@ -314,6 +314,13 @@ def test_app_superadmin_console_only_for_admin0(tmp_path: Path, monkeypatch) -> 
     tab_labels = [tab.label for tab in at.tabs]
     assert "Superadmin Console" in tab_labels
     assert "Purge rejected feedback" in [button.label for button in at.button]
+    assert {
+        "Model Tarot",
+        "Guess the BNS Section",
+        "Note Wall extras",
+        "Rubber-stamp actions",
+        "The Mentalist",
+    }.issubset({toggle.label for toggle in at.toggle})
 
     at.session_state["admin_username"] = "admin1"
     at.session_state["admin_role"] = "admin"

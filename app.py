@@ -24,8 +24,12 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 # is missing so the Control Room does not fail on a stale class.
 import judex.feedback as _judex_feedback_module
 
-if not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes") or not hasattr(
-    _judex_feedback_module.AdminAuthRepository, "set_note_pinned"
+if (
+    not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes")
+    or not hasattr(_judex_feedback_module.AdminAuthRepository, "set_note_pinned")
+    or not hasattr(_judex_feedback_module.AdminAuthRepository, "get_feature_flags")
+    or not hasattr(_judex_feedback_module.AdminAuthRepository, "set_feature_flag")
+    or not hasattr(_judex_feedback_module, "FUN_FEATURE_DEFAULTS")
 ):
     _judex_feedback_module = importlib.reload(_judex_feedback_module)
 
@@ -35,6 +39,7 @@ from judex.engine import JudexEngine
 from judex.evaluate import evaluate_categories, evaluate_sections
 from judex.feedback import (
     ADMIN_DIRECTORY,
+    FUN_FEATURE_DEFAULTS,
     NOTE_REACTIONS,
     AdminAuthRepository,
     FeedbackRepository,
@@ -133,8 +138,8 @@ st.markdown(
       .stTextArea textarea::placeholder, .stTextInput input::placeholder { color:#7e93b7; }
       .stTextArea textarea:focus, .stTextInput input:focus { border-color:#6393ee; box-shadow:0 0 0 3px rgba(72,126,255,.16),0 8px 24px rgba(0,0,0,.16); }
 
-      .stButton > button, [data-testid="stPopover"] > button { background:linear-gradient(110deg,#143d93,#245fca); border:1px solid rgba(154,186,247,.20); border-radius:12px; box-shadow:0 10px 25px rgba(17,51,122,.32); color:white; font-weight:700; min-height:2.75rem; transition:all .18s ease; }
-      .stButton > button:hover, [data-testid="stPopover"] > button:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.65); color:white; }
+      .stButton > button, [data-testid="stPopover"] > button, [data-testid="stPopoverButton"] { background:linear-gradient(110deg,#143d93,#245fca); border:1px solid rgba(154,186,247,.20); border-radius:12px; box-shadow:0 10px 25px rgba(17,51,122,.32); color:white; font-weight:700; min-height:2.75rem; transition:all .18s ease; }
+      .stButton > button:hover, [data-testid="stPopover"] > button:hover, [data-testid="stPopoverButton"]:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.65); color:white; }
       .stButton > button:focus-visible, .stTextArea textarea:focus-visible, [data-baseweb="select"]:focus-within { outline:3px solid #ffe18a !important; outline-offset:3px; }
 
       [data-testid="stTabs"] [role="tablist"] { gap:.45rem; border-bottom:1px solid rgba(121,149,203,.2); padding-bottom:.35rem; }
@@ -175,6 +180,11 @@ st.markdown(
       .evidence-sub { position:relative; z-index:1; color:#d7c9bd; font-size:.78rem; margin-top:.42rem; }
       .pinned-label { color:#ff9f94; font-family:'DM Mono',monospace; font-size:.66rem; letter-spacing:.1em; text-transform:uppercase; }
       .note-reaction-caption { color:#aabbe0; font-size:.72rem; }
+
+      /* Team Chat */
+      [data-testid="stChatMessage"] { background:rgba(255,255,255,.035); border:1px solid rgba(121,149,203,.16); border-radius:14px; }
+      [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] p { color:#e8eefb !important; }
+      [data-testid="stChatMessage"] [data-testid="stCaptionContainer"] p { color:#9fb2d4 !important; }
 
       /* Model tarot */
       .tarot-card { margin:.55rem auto .3rem; max-width:430px; padding:1.15rem 1.3rem 1.05rem; border:1px solid rgba(241,207,114,.55); border-radius:16px; background:radial-gradient(circle at 50% 0%,rgba(68,45,96,.55),rgba(9,15,30,.92) 64%); box-shadow:0 16px 38px rgba(0,0,0,.34), inset 0 0 30px rgba(241,207,114,.05); text-align:center; }
@@ -354,6 +364,29 @@ def game_matcher() -> BNSMatcher:
     return BNSMatcher()
 
 
+FUN_FEATURE_LABELS: dict[str, tuple[str, str]] = {
+    "model_tarot": (
+        "Model Tarot",
+        "Draw a morale-only tarot card in the Overview tab.",
+    ),
+    "bns_game": (
+        "Guess the BNS Section",
+        "Show the held-out guessing game in the Review Queue.",
+    ),
+    "note_wall": (
+        "Note Wall extras",
+        "Enable emoji reactions, pinning, and the evidence board.",
+    ),
+    "rubber_stamps": (
+        "Rubber-stamp actions",
+        "Use animated APPROVED, OVERRULED, SUSPENDED, and FINAL JUDGMENT actions.",
+    ),
+    "mentalist": (
+        "The Mentalist",
+        "Keep the hidden quote dot at the bottom of this console.",
+    ),
+}
+
 TAROT_CARDS: tuple[dict[str, str], ...] = (
     {
         "name": "The Overfit",
@@ -499,10 +532,10 @@ def _stamp_for_action(target_status: str, audit_action: str) -> tuple[str, str]:
     return "SUSPENDED", "pending"
 
 
-def render_justice_stamp() -> None:
+def render_justice_stamp(enabled: bool = True) -> None:
     """Show the big rubber stamp after a review action reruns the app."""
     stamp = st.session_state.pop("_justice_stamp", None)
-    if not stamp:
+    if not enabled or not stamp:
         return
     label, tone = stamp
     st.markdown(
@@ -1091,8 +1124,10 @@ def _render_feedback_card(
     actions: tuple[tuple[str, str, str], ...],
     key_prefix: str,
     allow_edit: bool = False,
+    fun_stamps: bool = True,
 ) -> None:
     """Render one feedback review card with configurable status transition buttons."""
+    button_key_prefix = key_prefix if fun_stamps else f"{key_prefix}_plain"
     with st.container(border=True):
         st.caption(f"ITEM #{row['id']} · STATUS {row['status'].upper()} · RECEIVED {row['created_at']}")
         st.write(row["input_text"])
@@ -1118,14 +1153,15 @@ def _render_feedback_card(
         for col, (label, target_status, audit_action) in zip(cols, actions):
             if col.button(
                 label,
-                key=f"{key_prefix}_{audit_action}_{row['id']}",
+                key=f"{button_key_prefix}_{audit_action}_{row['id']}",
                 use_container_width=True,
             ):
                 repository.set_status(row["id"], target_status)
                 auth.audit(username, audit_action, f"feedback_id={row['id']}")
-                st.session_state["_justice_stamp"] = _stamp_for_action(
-                    target_status, audit_action
-                )
+                if fun_stamps:
+                    st.session_state["_justice_stamp"] = _stamp_for_action(
+                        target_status, audit_action
+                    )
                 st.rerun()
         if allow_edit:
             with st.expander(f"Correct labels before approving #{row['id']}"):
@@ -1184,59 +1220,66 @@ def _render_note_card(
     can_curate: bool,
     reaction_counts: dict[tuple[int, str], int],
     my_reactions: set[tuple[int, str]],
+    fun_enabled: bool = True,
 ) -> None:
-    """Render one Note Wall card with reactions, pinning, and deletion."""
+    """Render one Note Wall card with optional reactions, pinning, and deletion."""
     note_id = int(note["id"])
     author_id = note["author"]
     author_label = admin_display_name(author_id)
     with st.container(border=True):
-        if note["pinned"]:
+        if fun_enabled and note["pinned"]:
             st.markdown("<div class='pinned-label'>📌 Pinned evidence</div>", unsafe_allow_html=True)
         st.caption(f"{author_label} ({author_id}) · {note['created_at']}")
         st.write(note["content"])
 
-        if can_curate:
-            reaction_cols = st.columns(len(NOTE_REACTIONS))
-            for index, emoji in enumerate(NOTE_REACTIONS):
-                key = (note_id, emoji)
-                count = reaction_counts.get(key, 0)
-                active = key in my_reactions
-                label = f"{emoji} {count}" if count else emoji
-                if reaction_cols[index].button(
-                    label,
-                    key=f"note_react_{note_id}_{index}",
-                    type="primary" if active else "secondary",
+        if fun_enabled:
+            if can_curate:
+                reaction_cols = st.columns(len(NOTE_REACTIONS))
+                for index, emoji in enumerate(NOTE_REACTIONS):
+                    key = (note_id, emoji)
+                    count = reaction_counts.get(key, 0)
+                    active = key in my_reactions
+                    label = f"{emoji} {count}" if count else emoji
+                    if reaction_cols[index].button(
+                        label,
+                        key=f"note_react_{note_id}_{index}",
+                        type="primary" if active else "secondary",
+                        use_container_width=True,
+                        help="Click to remove your reaction." if active else f"React with {emoji}.",
+                    ):
+                        ok, msg = auth.toggle_note_reaction(note_id, username, emoji)
+                        if ok:
+                            st.rerun()
+                        else:
+                            st.error(msg)
+            else:
+                visible = [
+                    f"{emoji} {reaction_counts[(note_id, emoji)]}"
+                    for emoji in NOTE_REACTIONS
+                    if reaction_counts.get((note_id, emoji))
+                ]
+                st.caption(" ".join(visible) if visible else "No reactions yet.")
+
+        if fun_enabled:
+            action_cols = st.columns([2, 1])
+            if can_curate:
+                pin_label = "📌 Unpin from board" if note["pinned"] else "📌 Pin to evidence board"
+                if action_cols[0].button(
+                    pin_label,
+                    key=f"pin_note_{note_id}",
                     use_container_width=True,
-                    help="Click to remove your reaction." if active else f"React with {emoji}.",
                 ):
-                    ok, msg = auth.toggle_note_reaction(note_id, username, emoji)
+                    ok, msg = auth.set_note_pinned(note_id, username, not bool(note["pinned"]))
                     if ok:
                         st.rerun()
                     else:
                         st.error(msg)
+            delete_col = action_cols[1]
         else:
-            visible = [
-                f"{emoji} {reaction_counts[(note_id, emoji)]}"
-                for emoji in NOTE_REACTIONS
-                if reaction_counts.get((note_id, emoji))
-            ]
-            st.caption(" ".join(visible) if visible else "No reactions yet.")
+            delete_col = st.columns(1)[0]
 
-        action_cols = st.columns([2, 1])
-        if can_curate:
-            pin_label = "📌 Unpin from board" if note["pinned"] else "📌 Pin to evidence board"
-            if action_cols[0].button(
-                pin_label,
-                key=f"pin_note_{note_id}",
-                use_container_width=True,
-            ):
-                ok, msg = auth.set_note_pinned(note_id, username, not bool(note["pinned"]))
-                if ok:
-                    st.rerun()
-                else:
-                    st.error(msg)
         if author_id == username or superuser:
-            if action_cols[1].button("Delete", key=f"delete_note_{note_id}", use_container_width=True):
+            if delete_col.button("Delete", key=f"delete_note_{note_id}", use_container_width=True):
                 ok, msg = auth.delete_note(note_id, username, is_super=superuser)
                 if ok:
                     st.rerun()
@@ -1348,29 +1391,66 @@ def render_admin_workspace(
     named = admin_display_name(username)
     superuser = is_superadmin(username, role)
     authority = " · Highest authority" if superuser else ""
+    fun_flags = auth.get_feature_flags()
 
+    # Keep the team chat out of the admin tab grid: dock it to the right edge
+    # on desktop, and let it fall back into the page flow on narrow screens.
     st.markdown(
-        f"""
-        <div class='admin-portal'>
-          <div class='admin-kicker'>Protected workspace</div>
-          <div class='admin-title'>Judex Control Room</div>
-          <div class='admin-copy'>Review submitted feedback, inspect held-out model evaluation, and manage team access without interfering with the public complaint analyser.</div>
-          <div class='admin-meta'>
-            <span class='role-pill'>{role} · {named} ({username}){authority}</span>
-            <span class='session-pill'>Inactivity timeout: {auth.SESSION_MINUTES} min</span>
-          </div>
-        </div>
+        """
+        <style>
+        @media (min-width: 1000px) {
+          .block-container {
+            max-width: 1720px !important;
+            padding-left: 2rem !important;
+            padding-right: 2rem !important;
+          }
+          .st-key-admin_main {
+            margin-right: -2rem;
+            padding-right: clamp(330px, 30vw, 410px) !important;
+          }
+          .st-key-admin_chat_rail {
+            position: fixed !important;
+            top: 6.9rem;
+            right: 1rem;
+            width: clamp(290px, 26vw, 360px);
+            max-height: calc(100vh - 8rem);
+            overflow-y: auto;
+            z-index: 1000;
+          }
+        }
+        @media (max-width: 999px) {
+          .block-container { padding-right: 1.5rem !important; }
+          .st-key-admin_chat_rail {
+            position: static !important;
+            width: 100% !important;
+            max-height: none;
+            margin-bottom: 1rem;
+          }
+        }
+        </style>
         """,
         unsafe_allow_html=True,
     )
 
-    render_justice_stamp()
+    main_area = st.container(key="admin_main")
+    with main_area:
+        st.markdown(
+            f"""
+            <div class='admin-portal'>
+              <div class='admin-kicker'>Protected workspace</div>
+              <div class='admin-title'>Judex Control Room</div>
+              <div class='admin-copy'>Review submitted feedback, inspect held-out model evaluation, and manage team access without interfering with the public complaint analyser.</div>
+              <div class='admin-meta'>
+                <span class='role-pill'>{role} · {named} ({username}){authority}</span>
+                <span class='session-pill'>Inactivity timeout: {auth.SESSION_MINUTES} min</span>
+              </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
 
-    main_col, chat_col = st.columns([2.6, 1.0], gap="medium")
-    with chat_col:
-        _render_admin_chat_panel(username)
+        render_justice_stamp(fun_flags["rubber_stamps"])
 
-    with main_col:
         tab_names = [
             "Overview",
             f"Review Queue ({pending_count})",
@@ -1382,16 +1462,20 @@ def render_admin_workspace(
         if superuser:
             tab_names.append("Superadmin Console")
         tabs = st.tabs(tab_names)
+
     tab_overview, tab_queue, tab_history, tab_eval, tab_team, tab_notes = tabs[:6]
     tab_super = tabs[6] if superuser else None
 
+    with st.container(key="admin_chat_rail"):
+        _render_admin_chat_panel(username)
+
     with tab_overview:
         render_admin_overview(repository)
-        if role_at_least(role, "admin"):
+        if role_at_least(role, "admin") and fun_flags["model_tarot"]:
             render_model_tarot()
 
     with tab_queue:
-        if role_at_least(role, "admin"):
+        if role_at_least(role, "admin") and fun_flags["bns_game"]:
             with st.expander("🎯 Guess the BNS Section · held-out training game", expanded=False):
                 render_bns_game(auth, username)
         queue_search = st.text_input(
@@ -1441,14 +1525,24 @@ def render_admin_workspace(
                     st.success(f"Rejected {changed} item(s).")
                     st.rerun()
             st.caption(f"Showing {len(pending_rows)} pending item(s).")
-            queue_actions = [
-                ("🔨 APPROVED", "approved", "feedback_approved"),
-                ("⚖️ OVERRULED", "rejected", "feedback_rejected"),
-            ]
-            if superuser:
-                queue_actions.append(
-                    ("🏛️ FINAL JUDGMENT", "approved", "feedback_final_judgment")
-                )
+            if fun_flags["rubber_stamps"]:
+                queue_actions = [
+                    ("🔨 APPROVED", "approved", "feedback_approved"),
+                    ("⚖️ OVERRULED", "rejected", "feedback_rejected"),
+                ]
+                if superuser:
+                    queue_actions.append(
+                        ("🏛️ FINAL JUDGMENT", "approved", "feedback_final_judgment")
+                    )
+            else:
+                queue_actions = [
+                    ("Approve", "approved", "feedback_approved"),
+                    ("Reject", "rejected", "feedback_rejected"),
+                ]
+                if superuser:
+                    queue_actions.append(
+                        ("Final judgment", "approved", "feedback_final_judgment")
+                    )
             for row in pending_rows:
                 _render_feedback_card(
                     row,
@@ -1458,6 +1552,7 @@ def render_admin_workspace(
                     actions=tuple(queue_actions),
                     key_prefix="queue",
                     allow_edit=role_at_least(role, "admin"),
+                    fun_stamps=fun_flags["rubber_stamps"],
                 )
 
     with tab_history:
@@ -1518,17 +1613,30 @@ def render_admin_workspace(
         if not history_rows:
             st.info(f"No {filter_status} feedback records yet.")
         else:
-            next_actions = (
-                (
-                    ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
-                    ("⚖️ OVERRULED", "rejected", "feedback_rejected"),
+            if fun_flags["rubber_stamps"]:
+                next_actions = (
+                    (
+                        ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
+                        ("⚖️ OVERRULED", "rejected", "feedback_rejected"),
+                    )
+                    if filter_status == "approved"
+                    else (
+                        ("🔨 APPROVED", "approved", "feedback_approved"),
+                        ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
+                    )
                 )
-                if filter_status == "approved"
-                else (
-                    ("🔨 APPROVED", "approved", "feedback_approved"),
-                    ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
+            else:
+                next_actions = (
+                    (
+                        ("Move to pending", "pending", "feedback_requeued"),
+                        ("Reject", "rejected", "feedback_rejected"),
+                    )
+                    if filter_status == "approved"
+                    else (
+                        ("Approve", "approved", "feedback_approved"),
+                        ("Move to pending", "pending", "feedback_requeued"),
+                    )
                 )
-            )
             for row in history_rows:
                 _render_feedback_card(
                     row,
@@ -1538,6 +1646,7 @@ def render_admin_workspace(
                     actions=next_actions,
                     key_prefix=f"hist_{filter_status}",
                     allow_edit=role_at_least(role, "admin"),
+                    fun_stamps=fun_flags["rubber_stamps"],
                 )
 
     with tab_eval:
@@ -1627,12 +1736,19 @@ def render_admin_workspace(
             st.caption("No audit events recorded yet.")
 
     with tab_notes:
-        can_curate_notes = role_at_least(role, "admin")
+        note_wall_fun = fun_flags["note_wall"]
+        can_curate_notes = role_at_least(role, "admin") and note_wall_fun
         st.subheader("The Note Wall")
-        st.caption(
-            "Open board for admins and reviewers. Administrators can pin evidence and react; "
-            "everyone can read the paper trail."
-        )
+        if note_wall_fun:
+            st.caption(
+                "Open board for admins and reviewers. Administrators can pin evidence and react; "
+                "everyone can read the paper trail."
+            )
+        else:
+            st.caption(
+                "Open board for admins and reviewers. Everyone can read and post notes; "
+                "reactions and evidence pins are currently switched off."
+            )
         with st.form("add_admin_note_form", clear_on_submit=True):
             note_text = st.text_area(
                 "New note",
@@ -1653,7 +1769,7 @@ def render_admin_workspace(
             st.info("No notes yet. Post the first one above.")
         else:
             note_ids = [int(note["id"]) for note in notes]
-            reaction_rows = auth.note_reactions(note_ids)
+            reaction_rows = auth.note_reactions(note_ids) if note_wall_fun else []
             reaction_counts: dict[tuple[int, str], int] = {}
             my_reactions: set[tuple[int, str]] = set()
             for reaction in reaction_rows:
@@ -1662,7 +1778,7 @@ def render_admin_workspace(
                 if reaction["username"] == username:
                     my_reactions.add(key)
 
-            pinned_notes = [note for note in notes if note["pinned"]]
+            pinned_notes = [note for note in notes if note["pinned"]] if note_wall_fun else []
             if pinned_notes:
                 st.markdown(
                     """
@@ -1677,16 +1793,16 @@ def render_admin_workspace(
                 for note in pinned_notes:
                     _render_note_card(
                         note, auth, username, superuser, can_curate_notes,
-                        reaction_counts, my_reactions,
+                        reaction_counts, my_reactions, fun_enabled=note_wall_fun,
                     )
                 st.markdown("---")
 
             for note in notes:
-                if note["pinned"]:
+                if note_wall_fun and note["pinned"]:
                     continue
                 _render_note_card(
                     note, auth, username, superuser, can_curate_notes,
-                    reaction_counts, my_reactions,
+                    reaction_counts, my_reactions, fun_enabled=note_wall_fun,
                 )
 
     if tab_super is not None:
@@ -1702,6 +1818,41 @@ def render_admin_workspace(
                 """,
                 unsafe_allow_html=True,
             )
+
+            st.subheader("Fun & polish")
+            st.caption(
+                "Toggle the playful extras for the whole Control Room. Core review, audit, "
+                "and evaluation tools are never affected."
+            )
+            toggle_columns = st.columns(2)
+            for index, (feature_key, (feature_label, feature_help)) in enumerate(
+                FUN_FEATURE_LABELS.items()
+            ):
+                current = bool(
+                    fun_flags.get(
+                        feature_key, FUN_FEATURE_DEFAULTS.get(feature_key, True)
+                    )
+                )
+                with toggle_columns[index % 2]:
+                    new_value = st.toggle(
+                        feature_label,
+                        value=current,
+                        key=f"fun_toggle_{feature_key}",
+                        help=feature_help,
+                    )
+                    if new_value != current:
+                        ok, msg = auth.set_feature_flag(
+                            feature_key, new_value, actor=username
+                        )
+                        if ok:
+                            st.rerun()
+                        else:
+                            st.error(msg)
+            st.caption(
+                "Switching an extra off hides it without deleting notes, scores, or audit history."
+            )
+            st.divider()
+
             st.subheader("Named leadership directory")
             directory_rows = []
             for account_name, profile in ADMIN_DIRECTORY.items():
@@ -1794,7 +1945,8 @@ def render_admin_workspace(
                 f"System snapshot: {len(SECTIONS)} BNS sections · {len(CLASSIFIERS)} complaint "
                 f"categories · {len(load_curated_training())} curated training examples."
             )
-            render_mentalist_easter_egg()
+            if fun_flags["mentalist"]:
+                render_mentalist_easter_egg()
 
 
 def render_about_popover() -> None:
@@ -1857,7 +2009,7 @@ def render_topbar(
     username, _ = session
     pending_count = repository.count_by_status("pending")
     in_admin = st.session_state.get("view_mode") == "admin"
-    left, nav_col, about_col, logout_col = st.columns([5.3, 2.0, 1.0, 1.1])
+    left, nav_col, about_col, logout_col = st.columns([4.6, 2.0, 1.3, 1.3])
     with left:
         st.markdown(brand_html, unsafe_allow_html=True)
     with nav_col:
