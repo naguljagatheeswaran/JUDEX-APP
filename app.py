@@ -2717,13 +2717,11 @@ def render_download_summary(
         use_container_width=True,
         key="download_summary",
     )
-def render_analyser_workspace(repository: FeedbackRepository) -> None:
-    if "analyser_input" not in st.session_state:
-        st.session_state["analyser_input"] = ""
 
-    chosen_sample = render_sample_chips()
-    if chosen_sample:
-        st.session_state["analyser_input"] = chosen_sample
+
+def render_analyser_workspace(repository: FeedbackRepository) -> None:
+    if "analyser_input_widget" not in st.session_state:
+        st.session_state["analyser_input_widget"] = ""
 
     st.markdown(
         f"""
@@ -2757,16 +2755,19 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
     )
 
     st.markdown('<div class="workspace-label">Describe the incident</div>', unsafe_allow_html=True)
+
+    chosen_sample = render_sample_chips()
+    if chosen_sample:
+        st.session_state["analyser_input_widget"] = chosen_sample
+
     with st.container(border=True):
         input_text = st.text_area(
             "Describe what happened",
-            value=st.session_state["analyser_input"],
             placeholder="Example: Someone called claiming to be my bank manager, asked for my OTP, and money was transferred from my account. They then threatened me when I tried to complain.",
             height=140,
             key="analyser_input_widget",
             help="Avoid sharing Aadhaar numbers, bank account details, passwords, OTPs, addresses, or other sensitive identifiers.",
         )
-        st.session_state["analyser_input"] = input_text
         st.caption(
             "Tip: Write the actions, property or money involved, threats/force, and any online account or message. Do not include passwords, OTPs, or full account numbers."
         )
