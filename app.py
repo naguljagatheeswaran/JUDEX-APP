@@ -24,12 +24,8 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 # is missing so the Control Room does not fail on a stale class.
 import judex.feedback as _judex_feedback_module
 
-if (
-    not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes")
-    or not hasattr(_judex_feedback_module.AdminAuthRepository, "set_note_pinned")
-    or not hasattr(_judex_feedback_module.AdminAuthRepository, "get_feature_flags")
-    or not hasattr(_judex_feedback_module.AdminAuthRepository, "set_feature_flag")
-    or not hasattr(_judex_feedback_module, "FUN_FEATURE_DEFAULTS")
+if not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes") or not hasattr(
+    _judex_feedback_module.AdminAuthRepository, "set_note_pinned"
 ):
     _judex_feedback_module = importlib.reload(_judex_feedback_module)
 
@@ -138,8 +134,8 @@ st.markdown(
       .stTextArea textarea::placeholder, .stTextInput input::placeholder { color:#7e93b7; }
       .stTextArea textarea:focus, .stTextInput input:focus { border-color:#6393ee; box-shadow:0 0 0 3px rgba(72,126,255,.16),0 8px 24px rgba(0,0,0,.16); }
 
-      .stButton > button, [data-testid="stPopover"] > button, [data-testid="stPopoverButton"] { background:linear-gradient(110deg,#143d93,#245fca); border:1px solid rgba(154,186,247,.20); border-radius:12px; box-shadow:0 10px 25px rgba(17,51,122,.32); color:white; font-weight:700; min-height:2.75rem; transition:all .18s ease; }
-      .stButton > button:hover, [data-testid="stPopover"] > button:hover, [data-testid="stPopoverButton"]:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.65); color:white; }
+      .stButton > button, [data-testid="stPopover"] > button { background:linear-gradient(110deg,#143d93,#245fca); border:1px solid rgba(154,186,247,.20); border-radius:12px; box-shadow:0 10px 25px rgba(17,51,122,.32); color:white; font-weight:700; min-height:2.75rem; transition:all .18s ease; }
+      .stButton > button:hover, [data-testid="stPopover"] > button:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.65); color:white; }
       .stButton > button:focus-visible, .stTextArea textarea:focus-visible, [data-baseweb="select"]:focus-within { outline:3px solid #ffe18a !important; outline-offset:3px; }
 
       [data-testid="stTabs"] [role="tablist"] { gap:.45rem; border-bottom:1px solid rgba(121,149,203,.2); padding-bottom:.35rem; }
@@ -181,11 +177,6 @@ st.markdown(
       .pinned-label { color:#ff9f94; font-family:'DM Mono',monospace; font-size:.66rem; letter-spacing:.1em; text-transform:uppercase; }
       .note-reaction-caption { color:#aabbe0; font-size:.72rem; }
 
-      /* Team Chat */
-      [data-testid="stChatMessage"] { background:rgba(255,255,255,.035); border:1px solid rgba(121,149,203,.16); border-radius:14px; }
-      [data-testid="stChatMessage"] [data-testid="stMarkdownContainer"] p { color:#e8eefb !important; }
-      [data-testid="stChatMessage"] [data-testid="stCaptionContainer"] p { color:#9fb2d4 !important; }
-
       /* Model tarot */
       .tarot-card { margin:.55rem auto .3rem; max-width:430px; padding:1.15rem 1.3rem 1.05rem; border:1px solid rgba(241,207,114,.55); border-radius:16px; background:radial-gradient(circle at 50% 0%,rgba(68,45,96,.55),rgba(9,15,30,.92) 64%); box-shadow:0 16px 38px rgba(0,0,0,.34), inset 0 0 30px rgba(241,207,114,.05); text-align:center; }
       .tarot-glyph { font-size:2.9rem; line-height:1; filter:drop-shadow(0 0 12px rgba(241,207,114,.28)); }
@@ -197,6 +188,18 @@ st.markdown(
       .st-key-mentalist_dot button { background:transparent !important; border:0 !important; box-shadow:none !important; color:rgba(241,207,114,.2) !important; min-height:1.1rem !important; height:1.4rem; padding:0 !important; font-size:1rem; }
       .st-key-mentalist_dot button:hover { color:rgba(241,207,114,.9) !important; transform:none !important; }
       .mentalist-quote { max-width:620px; margin:.4rem auto; padding:.9rem 1.05rem; border-left:3px solid rgba(241,207,114,.55); background:rgba(17,28,54,.62); border-radius:0 12px 12px 0; color:#f3e9c8; font-family:'Playfair Display',serif; font-size:1rem; line-height:1.55; font-style:italic; }
+
+      /* UI refinements — feedback cards, escalation guide, section headers */
+      .feedback-card-head { display:flex; align-items:center; justify-content:space-between; gap:.5rem; margin:.1rem 0 .35rem; }
+      .review-card-label { color:#f1cf72; font-family:'DM Mono',monospace; font-size:.74rem; letter-spacing:.12em; text-transform:uppercase; margin-top:.55rem; }
+      .escalation-radio [role="radiogroup"] { gap:.6rem; }
+      .escalation-radio [role="radio"] { border-radius:10px !important; }
+      .section-header { display:flex; align-items:center; gap:.55rem; margin:.7rem 0 .45rem; }
+      .section-header .icon { color:#f1cf72; font-size:1.1rem; flex-shrink:0; }
+      .section-header .title { color:#fff9e5; font-family:'Playfair Display',serif; font-size:1.35rem; font-weight:700; letter-spacing:.02em; }
+      .section-header .sub { color:#9fb2d4; font-size:.8rem; font-family:'DM Mono',monospace; margin-left:auto; }
+      .action-row { display:flex; gap:.5rem; margin-top:.2rem; }
+      .soft-caption { color:#8a9ab3; font-family:'DM Mono',monospace; font-size:.72rem; letter-spacing:.06em; }
 
       @media (max-width:640px) { .block-container{padding:.8rem .75rem 3rem;} .hero{padding:1.2rem;} .hero-title{font-size:1.65rem;} .judex-name{font-size:1.9rem;} .stButton > button{min-height:3rem;font-size:.96rem;} [data-testid="stMetric"]{margin-bottom:.5rem;} .justice-stamp{font-size:1.45rem;padding:.35rem .9rem;} }
     </style>
@@ -532,10 +535,10 @@ def _stamp_for_action(target_status: str, audit_action: str) -> tuple[str, str]:
     return "SUSPENDED", "pending"
 
 
-def render_justice_stamp(enabled: bool = True) -> None:
+def render_justice_stamp() -> None:
     """Show the big rubber stamp after a review action reruns the app."""
     stamp = st.session_state.pop("_justice_stamp", None)
-    if not enabled or not stamp:
+    if not stamp:
         return
     label, tone = stamp
     st.markdown(
@@ -674,6 +677,108 @@ def render_bns_game(auth: AdminAuthRepository, username: str) -> None:
             hide_index=True,
             use_container_width=True,
         )
+
+
+# ---------------------------------------------------------------------------
+# Escalation guide — whom to contact and what steps to take, by scenario
+# ---------------------------------------------------------------------------
+
+ESCALATION_SCENARIOS: tuple[dict[str, object], ...] = (
+    {
+        "id": "violent",
+        "label": "⚠️ Serious / violent offense",
+        "when": "Complaint suggests violence, threat, assault, or immediate danger to a person.",
+        "contact": "Police — 100 (emergency) · 112 (universal emergency) · nearest police station",
+        "steps": (
+            "Preserve the complaint exactly as received — do not edit or delete it.",
+            "Call 100 or 112 immediately if there is an ongoing threat to life or safety.",
+            "Share the complaint text and any details with the responding officer.",
+            "Note the FIR/diary number and officer's name for follow-up.",
+        ),
+    },
+    {
+        "id": "cyber",
+        "label": "💻 Cyber fraud / financial crime",
+        "when": "Complaint involves online fraud, phishing, unauthorized transactions, or identity theft.",
+        "contact": "Cyber Crime Cell — cybercrime.gov.in · your bank's fraud helpline · 1930 (financial fraud helpline)",
+        "steps": (
+            "Do not share OTPs, passwords, or PAN/Aadhaar details with anyone claiming to help.",
+            "Freeze or block the affected bank account/card immediately via your bank's helpline.",
+            "File a complaint at cybercrime.gov.in with screenshots and transaction IDs.",
+            "Change passwords on all linked email and banking accounts.",
+        ),
+    },
+    {
+        "id": "domestic",
+        "label": "🚺 Domestic abuse / women's safety",
+        "when": "Complaint involves domestic violence, harassment, or abuse against women or children.",
+        "contact": "Women's helpline — 181 · 112 (emergency) · local women's protection officer",
+        "steps": (
+            "Contact 181 (women's helpline) or 112 (emergency) for immediate assistance.",
+            "Reach out to a local women's shelter or protection officer for safe housing.",
+            "Document incidents with dates, times, and any evidence (messages, photos).",
+            "Consider filing a complaint under the Protection of Women from Domestic Violence Act.",
+        ),
+    },
+    {
+        "id": "general",
+        "label": "❓ General / not sure",
+        "when": "Complaint is unclear, minor, or you are unsure which authority applies.",
+        "contact": "District Legal Services Authority · local police station (non-emergency) · 112",
+        "steps": (
+            "Record the complaint details and any supporting evidence in writing.",
+            "Visit or call the local police station for guidance on the correct process.",
+            "Contact the District Legal Services Authority for free legal aid and advice.",
+            "Escalate to a senior officer if no response is received within 7 days.",
+        ),
+    },
+)
+
+
+def render_escalation_guide() -> None:
+    """Scenario-based escalation card: whom to contact and what steps to take."""
+    st.markdown("#### 📞 Escalation — whom to contact & what to do")
+    st.caption(
+        "The right contact and steps depend on the situation. Pick the scenario that fits, "
+        "then follow the steps below."
+    )
+    scenario_options = [s["label"] for s in ESCALATION_SCENARIOS]
+    choice = st.radio(
+        "What kind of situation is this?",
+        scenario_options,
+        index=0,
+        key="escalation_scenario_choice",
+        horizontal=True,
+        label_visibility="collapsed",
+    )
+    scenario = next(s for s in ESCALATION_SCENARIOS if s["label"] == choice)
+    st.markdown(
+        f"""
+        <div style='border:1px solid rgba(241,207,114,.35); border-radius:16px;
+             padding:1rem 1.25rem; margin:.5rem 0;
+             background:linear-gradient(135deg,rgba(23,42,90,.72),rgba(6,14,30,.88));
+             box-shadow:0 12px 36px rgba(0,0,0,.28);'>
+          <div style='color:#f1cf72; font-family:\"DM Mono\",monospace; font-size:.72rem;
+               letter-spacing:.12em; text-transform:uppercase; margin-bottom:.35rem;'>
+            {scenario['when']}
+          </div>
+          <div style='display:flex; align-items:flex-start; gap:.75rem; margin:.25rem 0 .5rem;'>
+            <span style='color:#ffeab0; font-weight:800;'>📞 Contact:</span>
+            <div style='color:#c7d5f1; font-size:.9rem;'>{scenario['contact']}</div>
+          </div>
+          <div style='margin-top:.45rem;'>
+            <div style='color:#f1cf72; font-family:\"DM Mono\",monospace; font-size:.72rem;
+                 letter-spacing:.12em; text-transform:uppercase; margin-bottom:.3rem;'>
+            Suggested steps
+            </div>
+            <ol style='color:#c7d5f1; font-size:.88rem; line-height:1.6; margin:.1rem 0 0 1.1rem; padding:0;'>
+        """,
+        unsafe_allow_html=True,
+    )
+    for step in scenario["steps"]:
+        st.markdown(f"<li style='margin-bottom:.25rem;'>{step}</li>", unsafe_allow_html=True)
+    st.markdown("</ol></div>", unsafe_allow_html=True)
+    st.caption("If someone is in immediate danger, call 112 or your local emergency number first.")
 
 
 # ---------------------------------------------------------------------------
@@ -1021,14 +1126,314 @@ def render_evaluation_dashboard() -> None:
         st.dataframe(matrix, use_container_width=True)
 
 
+# ---------------------------------------------------------------------------
+# Scenario-based "whom to contact & what to do" guidance.
+# Shown after the BNS result so the user knows the concrete next steps.
+# ---------------------------------------------------------------------------
+
+SCENARIO_GUIDANCE: dict[str, dict[str, object]] = {
+    "Theft": {
+        "contacts": "Local Police Station · Dial 112 (Emergency) · Cyber Crime Cell (if phone/laptop was stolen online)",
+        "steps": (
+            "Visit the nearest police station and file a First Information Report (FIR).",
+            "Share the IMEI number, purchase bill, and photos of the stolen item.",
+            "If a phone was stolen, block the SIM and ask your service provider to trace the IMEI.",
+            "Change passwords for accounts linked to the stolen device.",
+        ),
+    },
+    "Cyber Fraud": {
+        "contacts": "National Cyber Crime Reporting Portal (cybercrime.gov.in) · Dial 1930 (Cyber Helpline) · Your bank's fraud desk",
+        "steps": (
+            "Report immediately on the National Cyber Crime Reporting Portal or call 1930.",
+            "Inform your bank and ask them to block/freeze the affected account or card.",
+            "Save screenshots, transaction IDs, UPI references, and the fraudster's number/link as evidence.",
+            "Do not share OTPs, passwords, or PAN/Aadhaar with anyone claiming to help recover funds.",
+        ),
+    },
+    "Cyberbullying": {
+        "contacts": "Cyber Crime Cell · Dial 1930 · School/college anti-ragging or grievance cell",
+        "steps": (
+            "Do not reply to or engage with the bully; block and report the account on the platform.",
+            "Take screenshots of messages, posts, and profiles as evidence.",
+            "File a complaint with the Cyber Crime Cell or call 1930.",
+            "If it involves a classmate or colleague, inform your school, college, or workplace grievance cell.",
+        ),
+    },
+    "Identity Theft": {
+        "contacts": "Cyber Crime Cell · Dial 1930 · Your bank · Credit bureau (to flag your report)",
+        "steps": (
+            "Report impersonation to the Cyber Crime Cell or call 1930.",
+            "Alert your bank and request a freeze on suspicious accounts or cards.",
+            "Report the fake profile/account to the platform where it was created.",
+            "Monitor your credit report and Aadhaar/bank activity for misuse.",
+        ),
+    },
+    "Harassment": {
+        "contacts": "Local Police Station · Women's Helpline 181 (if applicable) · Dial 112 (Emergency)",
+        "steps": (
+            "File a police complaint; share messages, call logs, and dates of repeated contact.",
+            "Block the person on all platforms and avoid further engagement.",
+            "If you feel unsafe, call 112 or go to the nearest police station immediately.",
+            "Women can also call the Women's Helpline at 181 for support.",
+        ),
+    },
+    "Physical Assault": {
+        "contacts": "Dial 112 (Emergency) · Local Police Station · Nearest hospital",
+        "steps": (
+            "Call 112 or go to the nearest police station immediately to file an FIR.",
+            "Seek medical care and obtain a medico-legal report documenting injuries.",
+            "Preserve evidence: photos of injuries, clothing, and any weapon involved.",
+            "Identify witnesses and record their contact details.",
+        ),
+    },
+    "Financial Scam": {
+        "contacts": "National Cyber Crime Reporting Portal · Dial 1930 · Your bank · Local Police Station",
+        "steps": (
+            "Report the scam on the National Cyber Crime Reporting Portal or call 1930.",
+            "Contact your bank immediately to stop or reverse any unauthorized payment.",
+            "Keep records of the offer, messages, payment receipts, and the scammer's details.",
+            "File a police complaint if a large sum is involved.",
+        ),
+    },
+    "Online Abuse": {
+        "contacts": "Cyber Crime Cell · Dial 1930 · Platform abuse team (report the post/account)",
+        "steps": (
+            "Report the abusive post/account to the platform and block the user.",
+            "Take screenshots of harmful content and the offender's profile as evidence.",
+            "File a complaint with the Cyber Crime Cell or call 1930.",
+            "Avoid sharing the abusive content further.",
+        ),
+    },
+    "Robbery & Snatching": {
+        "contacts": "Dial 112 (Emergency) · Local Police Station · Nearest hospital (if injured)",
+        "steps": (
+            "Call 112 or go to the nearest police station immediately to file an FIR.",
+            "Describe the suspects, vehicle, and direction of escape to the police.",
+            "Seek medical care if injured and get a medico-legal report.",
+            "List stolen items with serial numbers or identifying marks for the report.",
+        ),
+    },
+    "Extortion": {
+        "contacts": "Local Police Station · Dial 112 (Emergency) · Cyber Crime Cell (if online blackmail)",
+        "steps": (
+            "Do not pay — payment encourages further demands. Report to the police immediately.",
+            "Save all threats, messages, call recordings, and the extortionist's contact details.",
+            "If it's online blackmail, also report to the Cyber Crime Cell or call 1930.",
+            "Inform a trusted person and avoid meeting the extorter alone.",
+        ),
+    },
+    "Cheating": {
+        "contacts": "Local Police Station · Consumer Helpline 1915 (if a purchase/service) · Cyber Crime Cell (if online)",
+        "steps": (
+            "File a police complaint with evidence of the false promise and payment proof.",
+            "Keep contracts, receipts, messages, and the cheater's contact details.",
+            "If it was a purchase or service, also call the Consumer Helpline at 1915.",
+            "Avoid making further payments to the same person or entity.",
+        ),
+    },
+    "Cheating by Personation": {
+        "contacts": "Local Police Station · Cyber Crime Cell · Dial 1930 (if online impersonation)",
+        "steps": (
+            "Report impersonation to the police; provide proof of who the person pretended to be.",
+            "Report the fake profile/account to the platform and block it.",
+            "Save all messages, call records, and payment evidence as proof.",
+            "Alert your contacts so they are not also deceived.",
+        ),
+    },
+    "Criminal Breach of Trust": {
+        "contacts": "Local Police Station · Your employer's HR/legal team (if employment-related)",
+        "steps": (
+            "File a police complaint with evidence of what was entrusted and how it was misused.",
+            "Keep the agreement, receipts, messages, and records of the entrusted property/money.",
+            "If an employee is involved, inform your employer's HR or legal team.",
+            "Demand return of the property in writing before approaching the police.",
+        ),
+    },
+    "Property Damage": {
+        "contacts": "Local Police Station · Dial 112 (Emergency, if fire/ongoing damage) · Fire department",
+        "steps": (
+            "File a police complaint; photograph the damaged property from multiple angles.",
+            "If there is a fire or ongoing danger, call 112 or the fire department immediately.",
+            "Get repair estimates and preserve any remnants of the damaged item as evidence.",
+            "Identify witnesses or CCTV footage from the area.",
+        ),
+    },
+    "Trespass & House-Breaking": {
+        "contacts": "Dial 112 (Emergency) · Local Police Station · Nearest hospital (if injured)",
+        "steps": (
+            "Call 112 or go to the nearest police station immediately to file an FIR.",
+            "Do not touch or clean anything at the scene until police arrive (preserve evidence).",
+            "Photograph broken locks, doors, windows, and any signs of forced entry.",
+            "List missing or damaged items and share CCTV footage if available.",
+        ),
+    },
+    "Forgery & False Documents": {
+        "contacts": "Local Police Station · Cyber Crime Cell (if forged electronic record) · Relevant authority (bank/registry)",
+        "steps": (
+            "File a police complaint with the forged document and the genuine version for comparison.",
+            "Inform the authority that issued or holds the genuine record (bank, registry, employer).",
+            "If it's an electronic record, also report to the Cyber Crime Cell or call 1930.",
+            "Monitor your accounts and documents for further misuse.",
+        ),
+    },
+    "Criminal Intimidation": {
+        "contacts": "Dial 112 (Emergency) · Local Police Station · Women's Helpline 181 (if applicable)",
+        "steps": (
+            "File a police complaint; save all threats — messages, calls, voice notes, emails.",
+            "Block the person and avoid responding to threats.",
+            "If you fear for your safety, call 112 or go to the nearest police station immediately.",
+            "Women can also call the Women's Helpline at 181.",
+        ),
+    },
+    "Sexual Offence": {
+        "contacts": "Dial 112 (Emergency) · Local Police Station · Women's Helpline 181 · Nearest hospital",
+        "steps": (
+            "Call 112 or go to the nearest police station immediately to file an FIR.",
+            "Seek medical care at once and request a medico-legal examination.",
+            "Do not bathe or change clothes before the medical exam if possible — preserve evidence.",
+            "Women can call the Women's Helpline at 181 for counselling and support.",
+        ),
+    },
+    "Kidnapping & Abduction": {
+        "contacts": "Dial 112 (Emergency) · Local Police Station · Child Helpline 1098 (if a child)",
+        "steps": (
+            "Call 112 and go to the nearest police station immediately — time is critical.",
+            "Share the victim's photo, description, clothing, and any vehicle details.",
+            "If a child is involved, also call Child Helpline at 1098.",
+            "Provide any ransom demands, messages, or call recordings to the police.",
+        ),
+    },
+    "Wrongful Restraint & Confinement": {
+        "contacts": "Dial 112 (Emergency) · Local Police Station · Nearest hospital",
+        "steps": (
+            "Call 112 or go to the nearest police station immediately to file an FIR.",
+            "Seek medical care and get a report documenting any injuries or confinement.",
+            "Preserve evidence: location, time, who confined you, and any messages exchanged.",
+            "Identify witnesses and record their contact details.",
+        ),
+    },
+    "Attempted Murder": {
+        "contacts": "Dial 112 (Emergency) · Local Police Station · Nearest hospital",
+        "steps": (
+            "Call 112 immediately — this is a life-threatening emergency.",
+            "Go to the nearest hospital for urgent medical care and a medico-legal report.",
+            "Go to the nearest police station to file an FIR as soon as possible.",
+            "Preserve the weapon, clothing, and scene; identify any witnesses.",
+        ),
+    },
+    "Public Mischief & Harmful Statements": {
+        "contacts": "Local Police Station · Cyber Crime Cell (if spread online) · Dial 1930",
+        "steps": (
+            "File a police complaint with evidence of the false statement and its source.",
+            "If it spread online, take screenshots and report to the Cyber Crime Cell or call 1930.",
+            "Do not share or amplify the false information further.",
+            "Note the date, time, and platform where the statement appeared.",
+        ),
+    },
+    "Dowry Death & Matrimonial Cruelty": {
+        "contacts": "Women's Helpline 181 · Local Police Station · Dial 112 (Emergency) · Women's protection cell",
+        "steps": (
+            "Call 112 or go to the nearest police station immediately if there is danger to life.",
+            "Women can call the Women's Helpline at 181 for counselling, shelter, and legal support.",
+            "Preserve evidence: messages, call records, medical reports, and dowry-related demands.",
+            "Contact a women's protection cell or a lawyer for guidance on filing a complaint.",
+        ),
+    },
+    "Offence Against Public Servant": {
+        "contacts": "Local Police Station · Dial 112 (Emergency) · Concerned department's senior officer",
+        "steps": (
+            "File a police complaint describing the officer's conduct and the incident.",
+            "Note the officer's name, designation, department, date, time, and location.",
+            "Preserve any recordings, photographs, or witness statements.",
+            "You may also report to the senior officer of the concerned department.",
+        ),
+    },
+    "No Crime / Self-Defense": {
+        "contacts": "Local Police Station (for clarification) · Civil court / lawyer (for civil disputes)",
+        "steps": (
+            "No BNS offence appears to apply; this may be a civil matter or lawful self-defense.",
+            "If it is a civil dispute (money, property, contract), consult a lawyer or civil court.",
+            "If you are unsure, visit the local police station for guidance on the correct forum.",
+            "No criminal complaint is needed unless an offence is later identified.",
+        ),
+    },
+}
+
+
+def render_contact_and_steps_guidance(top_classifier: str) -> None:
+    """Show scenario-specific whom-to-contact and steps after the BNS result."""
+    guidance = SCENARIO_GUIDANCE.get(top_classifier)
+    if not guidance:
+        return
+    st.divider()
+    st.markdown(
+        """
+        <style>
+          .guidance-card { position:relative; overflow:hidden; margin:1rem 0 1.2rem; padding:1.2rem 1.4rem 1.1rem; border:1px solid rgba(241,207,114,.42); border-radius:18px; background:linear-gradient(135deg,rgba(12,21,41,.78),rgba(6,12,26,.88)); box-shadow:0 16px 46px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.03); }
+          .guidance-card::after { content:""; position:absolute; width:210px; height:210px; top:-70px; right:-55px; border-radius:50%; background:radial-gradient(circle,rgba(241,207,114,.18),transparent 68%); pointer-events:none; }
+          .guidance-head { display:flex; align-items:center; gap:.7rem; margin-bottom:.75rem; }
+          .guidance-icon { width:2.1rem; height:2.1rem; border-radius:10px; display:grid; place-items:center; background:linear-gradient(135deg,#143d93,#245fca); color:#fff; font-size:1.15rem; box-shadow:0 6px 18px rgba(17,51,122,.35); flex-shrink:0; }
+          .guidance-title { color:#fcfbf5; font-family:'Playfair Display',serif; font-size:1.35rem; font-weight:800; line-height:1.15; margin:0; letter-spacing:.02em; }
+          .guidance-kicker { color:#d8b85f; font-family:'DM Mono',monospace; font-size:.66rem; letter-spacing:.16em; text-transform:uppercase; margin:0 0 .25rem; }
+          .guidance-contacts { color:#ffeab0; font-weight:700; font-size:.92rem; margin-bottom:.5rem; }
+          .guidance-steps { color:#dce8ff; font-size:.88rem; line-height:1.7; margin:0; padding-left:1.1rem; }
+          .guidance-steps li { margin-bottom:.5rem; }
+          .guidance-foot { color:#a7bbe6; font-size:.74rem; margin-top:.8rem; font-family:'DM Mono',monospace; letter-spacing:.05em; }
+        </style>
+        <div class='guidance-card'>
+          <div class='guidance-head'>
+            <div class='guidance-icon'>🛡️</div>
+            <div>
+              <div class='guidance-kicker'>What to do next · scenario-specific</div>
+              <h2 class='guidance-title'>Whom to contact &amp; steps to take</h2>
+            </div>
+          </div>
+          <div class='guidance-contacts'>📞 Contact: {contacts}</div>
+          <ul class='guidance-steps'>
+            {steps}
+          </ul>
+          <div class='guidance-foot'>General guidance only — not legal advice. For urgent danger, call 112 or visit your nearest police station.</div>
+        </div>
+        """.replace(
+            "{contacts}", str(guidance["contacts"])
+        ).replace(
+            "{steps}",
+            "".join(f"<li>{step}</li>" for step in guidance["steps"]),
+        ),
+        unsafe_allow_html=True,
+    )
+
+
 def render_feedback(
     repository: FeedbackRepository,
     input_text: str,
     suggested_classifier: str,
     suggested_section: int | None,
 ) -> None:
-    st.divider()
-    st.subheader("Help Judex improve")
+    st.markdown(
+        """
+        <style>
+          .feedback-card { position:relative; overflow:hidden; margin:1.1rem 0 1.4rem; padding:1.25rem 1.45rem 1.1rem; border:1px solid rgba(241,207,114,.42); border-radius:18px; background:linear-gradient(135deg,rgba(12,21,41,.78),rgba(6,12,26,.88)); box-shadow:0 16px 46px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.03); }
+          .feedback-card::after { content:""; position:absolute; width:210px; height:210px; top:-70px; right:-55px; border-radius:50%; background:radial-gradient(circle,rgba(241,207,114,.14),transparent 68%); pointer-events:none; }
+          .feedback-head { display:flex; align-items:center; gap:.7rem; margin-bottom:.85rem; }
+          .feedback-icon { width:2rem; height:2rem; border-radius:10px; display:grid; place-items:center; background:linear-gradient(135deg,#143d93,#245fca); color:#fff; font-size:1.1rem; box-shadow:0 6px 18px rgba(17,51,122,.35); flex-shrink:0; }
+          .feedback-title { color:#fcfbf5; font-family:'Playfair Display',serif; font-size:1.3rem; font-weight:800; line-height:1.15; margin:0; letter-spacing:.02em; }
+          .feedback-kicker { color:#d8b85f; font-family:'DM Mono',monospace; font-size:.66rem; letter-spacing:.16em; text-transform:uppercase; margin:0 0 .2rem; }
+          .feedback-foot { color:#9fb0d2; font-size:.78rem; line-height:1.5; margin-top:.85rem; font-family:'DM Mono',monospace; letter-spacing:.04em; }
+          .feedback-section-label { color:#f1cf72; font-family:'DM Mono',monospace; font-size:.72rem; letter-spacing:.12em; text-transform:uppercase; margin:.6rem 0 .35rem; display:block; }
+          .stForm { border:0 !important; background:transparent !important; padding:0 !important; box-shadow:none !important; }
+        </style>
+        <div class='feedback-card'>
+          <div class='feedback-head'>
+            <div class='feedback-icon'>📝</div>
+            <div>
+              <div class='feedback-kicker'>Help Judex improve</div>
+              <h2 class='feedback-title'>Was this result helpful?</h2>
+            </div>
+          </div>
+        """,
+        unsafe_allow_html=True,
+    )
     st.caption(
         "Feedback is stored as pending. It affects the model only after an admin reviews and approves it."
     )
@@ -1039,7 +1444,7 @@ def render_feedback(
         next(iter(options)),
     )
     with st.form("feedback_form", clear_on_submit=True):
-        st.markdown("**1. Complaint classifier**")
+        st.markdown('<span class="feedback-section-label">1 · Complaint category</span>', unsafe_allow_html=True)
         classifier_verdict = st.radio(
             "Was the complaint category correct?", ("Correct", "Incorrect"), horizontal=True
         )
@@ -1047,12 +1452,13 @@ def render_feedback(
             "Correct complaint category", list(classifier_options),
             index=list(classifier_options).index(suggested_classifier),
         )
-        st.markdown("**2. BNS section match**")
+        st.markdown('<span class="feedback-section-label">2 · BNS section match</span>', unsafe_allow_html=True)
         verdict = st.radio("Was the BNS section correct?", ("Correct", "Incorrect"), horizontal=True)
         selected_label = st.selectbox(
             "Correct BNS section", list(options), index=list(options).index(suggested_label)
         )
-        submitted = st.form_submit_button("Submit feedback")
+        submitted = st.form_submit_button("Submit feedback", type="primary", use_container_width=True)
+    st.markdown("</div>", unsafe_allow_html=True)
     if submitted:
         selected_section = options[selected_label]
         repository.submit(
@@ -1124,44 +1530,75 @@ def _render_feedback_card(
     actions: tuple[tuple[str, str, str], ...],
     key_prefix: str,
     allow_edit: bool = False,
-    fun_stamps: bool = True,
 ) -> None:
     """Render one feedback review card with configurable status transition buttons."""
-    button_key_prefix = key_prefix if fun_stamps else f"{key_prefix}_plain"
+    status = str(row["status"]).upper()
+    status_color = {
+        "PENDING": "#f1cf72",
+        "APPROVED": "#63e39a",
+        "REJECTED": "#ff7b7b",
+    }.get(status, "#c7d5f1")
+    suggested = (
+        f"Section {row['suggested_section']}"
+        if row["suggested_section"] is not None
+        else "No suggested section"
+    )
+    selected = SECTION_BY_NUMBER.get(row["selected_section"])
+    selected_text = (
+        f"Section {selected.number} — {selected.title}"
+        if selected is not None
+        else f"Section {row['selected_section']}"
+    )
     with st.container(border=True):
-        st.caption(f"ITEM #{row['id']} · STATUS {row['status'].upper()} · RECEIVED {row['created_at']}")
-        st.write(row["input_text"])
-        suggested = (
-            f"Section {row['suggested_section']}"
-            if row["suggested_section"] is not None
-            else "No suggested section"
+        st.markdown(
+            f"""
+            <div style='display:flex; align-items:center; justify-content:space-between;
+                 gap:.5rem; margin:.1rem 0 .35rem;'>
+              <span style='color:#c7d5f1; font-family:\"DM Mono\",monospace; font-size:.72rem;
+                   letter-spacing:.08em;'>ITEM #{row['id']}</span>
+              <span style='color:{status_color}; font-weight:800; font-size:.78rem;
+                   padding:.1rem .5rem; border:1px solid {status_color}40; border-radius:999px;
+                   text-transform:uppercase; letter-spacing:.05em;'>{status}</span>
+              <span style='color:#8a9ab3; font-family:\"DM Mono\",monospace; font-size:.7rem;
+                   letter-spacing:.06em;'>{row['created_at']}</span>
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
-        selected = SECTION_BY_NUMBER.get(row["selected_section"])
-        selected_text = (
-            f"Section {selected.number} — {selected.title}"
-            if selected is not None
-            else f"Section {row['selected_section']}"
+        st.markdown(
+            f"""
+            <div style='border:1px solid rgba(100,131,198,.30); border-radius:12px;
+                 padding:.75rem .9rem; background:rgba(4,10,22,.65); margin:.25rem 0 .5rem;
+                 font-family:\"DM Sans\",sans-serif; color:#f4f7ff; line-height:1.5; font-size:.92rem;'>
+            {row["input_text"]}
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
+        c_left, c_right = st.columns(2)
+        with c_left:
+            st.caption(
+                f"👤 User verdict: {row['verdict']}   ·   🔍 Suggested: {suggested}"
+            )
+        with c_right:
+            st.caption(f"✅ Selected: {selected_text}")
         st.caption(
-            f"User verdict: {row['verdict']} · Suggested: {suggested} · Selected: {selected_text}"
-        )
-        st.caption(
-            f"Classifier: {row['suggested_classifier'] or '—'} → "
+            f"⚖️ Classifier: {row['suggested_classifier'] or '—'} → "
             f"{row['selected_classifier'] or '—'} ({row['classifier_verdict'] or '—'})"
         )
+        st.divider()
         cols = st.columns(len(actions))
         for col, (label, target_status, audit_action) in zip(cols, actions):
             if col.button(
                 label,
-                key=f"{button_key_prefix}_{audit_action}_{row['id']}",
+                key=f"{key_prefix}_{audit_action}_{row['id']}",
                 use_container_width=True,
             ):
                 repository.set_status(row["id"], target_status)
                 auth.audit(username, audit_action, f"feedback_id={row['id']}")
-                if fun_stamps:
-                    st.session_state["_justice_stamp"] = _stamp_for_action(
-                        target_status, audit_action
-                    )
+                st.session_state["_justice_stamp"] = _stamp_for_action(
+                    target_status, audit_action
+                )
                 st.rerun()
         if allow_edit:
             with st.expander(f"Correct labels before approving #{row['id']}"):
@@ -1260,7 +1697,6 @@ def _render_note_card(
                 ]
                 st.caption(" ".join(visible) if visible else "No reactions yet.")
 
-        if fun_enabled:
             action_cols = st.columns([2, 1])
             if can_curate:
                 pin_label = "📌 Unpin from board" if note["pinned"] else "📌 Pin to evidence board"
@@ -1276,10 +1712,15 @@ def _render_note_card(
                         st.error(msg)
             delete_col = action_cols[1]
         else:
+            visible = [
+                f"{emoji} {reaction_counts[(note_id, emoji)]}"
+                for emoji in NOTE_REACTIONS
+                if reaction_counts.get((note_id, emoji))
+            ]
+            st.caption(" ".join(visible) if visible else "No reactions yet.")
             delete_col = st.columns(1)[0]
-
         if author_id == username or superuser:
-            if delete_col.button("Delete", key=f"delete_note_{note_id}", use_container_width=True):
+            if action_cols[1].button("Delete", key=f"delete_note_{note_id}", use_container_width=True):
                 ok, msg = auth.delete_note(note_id, username, is_super=superuser)
                 if ok:
                     st.rerun()
@@ -1351,37 +1792,6 @@ def render_admin_overview(repository: FeedbackRepository) -> None:
                 st.caption("No approved examples yet.")
 
 
-@st.fragment(run_every="3s")
-def _render_admin_chat_panel(username: str) -> None:
-    """Spontaneous, low-lag team chat room that auto-refreshes every 3 seconds."""
-    auth = get_auth_repository()
-    with st.container(border=True):
-        st.markdown("**Team Chat**")
-        st.caption("Live · auto-syncs every 3s")
-        messages = auth.list_chat_messages(limit=35)
-        feed = st.container(height=360)
-        with feed:
-            if not messages:
-                st.caption("No messages yet. Say hi!")
-            else:
-                for msg in messages:
-                    sender_id = msg["sender"]
-                    sender_label = admin_display_name(sender_id)
-                    timestamp = str(msg["created_at"])[11:16]
-                    with st.chat_message("user" if sender_id == username else "assistant"):
-                        st.caption(f"{sender_label} · {timestamp} UTC")
-                        st.write(msg["message"])
-        with st.form("admin_chat_form", clear_on_submit=True):
-            draft = st.text_input(
-                "Message",
-                placeholder="Message team...",
-                label_visibility="collapsed",
-            )
-            sent = st.form_submit_button("Send", type="primary", use_container_width=True)
-        if sent and auth.add_chat_message(username, draft):
-            st.rerun(scope="fragment")
-
-
 def render_admin_workspace(
     repository: FeedbackRepository, auth: AdminAuthRepository, username: str, role: str
 ) -> None:
@@ -1393,81 +1803,36 @@ def render_admin_workspace(
     authority = " · Highest authority" if superuser else ""
     fun_flags = auth.get_feature_flags()
 
-    # Keep the team chat out of the admin tab grid: dock it to the right edge
-    # on desktop, and let it fall back into the page flow on narrow screens.
     st.markdown(
-        """
-        <style>
-        @media (min-width: 1000px) {
-          .block-container {
-            max-width: 1720px !important;
-            padding-left: 2rem !important;
-            padding-right: 2rem !important;
-          }
-          .st-key-admin_main {
-            margin-right: -2rem;
-            padding-right: clamp(330px, 30vw, 410px) !important;
-          }
-          .st-key-admin_chat_rail {
-            position: fixed !important;
-            top: 6.9rem;
-            right: 1rem;
-            width: clamp(290px, 26vw, 360px);
-            max-height: calc(100vh - 8rem);
-            overflow-y: auto;
-            z-index: 1000;
-          }
-        }
-        @media (max-width: 999px) {
-          .block-container { padding-right: 1.5rem !important; }
-          .st-key-admin_chat_rail {
-            position: static !important;
-            width: 100% !important;
-            max-height: none;
-            margin-bottom: 1rem;
-          }
-        }
-        </style>
+        f"""
+        <div class='admin-portal'>
+          <div class='admin-kicker'>Protected workspace</div>
+          <div class='admin-title'>Judex Control Room</div>
+          <div class='admin-copy'>Review submitted feedback, inspect held-out model evaluation, and manage team access without interfering with the public complaint analyser.</div>
+          <div class='admin-meta'>
+            <span class='role-pill'>{role} · {named} ({username}){authority}</span>
+            <span class='session-pill'>Inactivity timeout: {auth.SESSION_MINUTES} min</span>
+          </div>
+        </div>
         """,
         unsafe_allow_html=True,
     )
 
-    main_area = st.container(key="admin_main")
-    with main_area:
-        st.markdown(
-            f"""
-            <div class='admin-portal'>
-              <div class='admin-kicker'>Protected workspace</div>
-              <div class='admin-title'>Judex Control Room</div>
-              <div class='admin-copy'>Review submitted feedback, inspect held-out model evaluation, and manage team access without interfering with the public complaint analyser.</div>
-              <div class='admin-meta'>
-                <span class='role-pill'>{role} · {named} ({username}){authority}</span>
-                <span class='session-pill'>Inactivity timeout: {auth.SESSION_MINUTES} min</span>
-              </div>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
+    render_justice_stamp()
 
-        render_justice_stamp(fun_flags["rubber_stamps"])
-
-        tab_names = [
-            "Overview",
-            f"Review Queue ({pending_count})",
-            "Reviewed History",
-            "Model Evaluation",
-            "Team & Security",
-            "Notes",
-        ]
-        if superuser:
-            tab_names.append("Superadmin Console")
-        tabs = st.tabs(tab_names)
-
+    tab_names = [
+        "Overview",
+        f"Review Queue ({pending_count})",
+        "Reviewed History",
+        "Model Evaluation",
+        "Team & Security",
+        "Notes",
+    ]
+    if superuser:
+        tab_names.append("Superadmin Console")
+    tabs = st.tabs(tab_names)
     tab_overview, tab_queue, tab_history, tab_eval, tab_team, tab_notes = tabs[:6]
     tab_super = tabs[6] if superuser else None
-
-    with st.container(key="admin_chat_rail"):
-        _render_admin_chat_panel(username)
 
     with tab_overview:
         render_admin_overview(repository)
@@ -1478,6 +1843,8 @@ def render_admin_workspace(
         if role_at_least(role, "admin") and fun_flags["bns_game"]:
             with st.expander("🎯 Guess the BNS Section · held-out training game", expanded=False):
                 render_bns_game(auth, username)
+        with st.expander("📞 Escalation — whom to contact & what to do", expanded=False):
+            render_escalation_guide()
         queue_search = st.text_input(
             "Search review queue",
             key="queue_search_input",
@@ -1552,7 +1919,6 @@ def render_admin_workspace(
                     actions=tuple(queue_actions),
                     key_prefix="queue",
                     allow_edit=role_at_least(role, "admin"),
-                    fun_stamps=fun_flags["rubber_stamps"],
                 )
 
     with tab_history:
@@ -1613,30 +1979,17 @@ def render_admin_workspace(
         if not history_rows:
             st.info(f"No {filter_status} feedback records yet.")
         else:
-            if fun_flags["rubber_stamps"]:
-                next_actions = (
-                    (
-                        ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
-                        ("⚖️ OVERRULED", "rejected", "feedback_rejected"),
-                    )
-                    if filter_status == "approved"
-                    else (
-                        ("🔨 APPROVED", "approved", "feedback_approved"),
-                        ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
-                    )
+            next_actions = (
+                (
+                    ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
+                    ("⚖️ OVERRULED", "rejected", "feedback_rejected"),
                 )
-            else:
-                next_actions = (
-                    (
-                        ("Move to pending", "pending", "feedback_requeued"),
-                        ("Reject", "rejected", "feedback_rejected"),
-                    )
-                    if filter_status == "approved"
-                    else (
-                        ("Approve", "approved", "feedback_approved"),
-                        ("Move to pending", "pending", "feedback_requeued"),
-                    )
+                if filter_status == "approved"
+                else (
+                    ("🔨 APPROVED", "approved", "feedback_approved"),
+                    ("⏸️ SUSPENDED", "pending", "feedback_requeued"),
                 )
+            )
             for row in history_rows:
                 _render_feedback_card(
                     row,
@@ -1646,7 +1999,6 @@ def render_admin_workspace(
                     actions=next_actions,
                     key_prefix=f"hist_{filter_status}",
                     allow_edit=role_at_least(role, "admin"),
-                    fun_stamps=fun_flags["rubber_stamps"],
                 )
 
     with tab_eval:
@@ -2009,7 +2361,7 @@ def render_topbar(
     username, _ = session
     pending_count = repository.count_by_status("pending")
     in_admin = st.session_state.get("view_mode") == "admin"
-    left, nav_col, about_col, logout_col = st.columns([4.6, 2.0, 1.3, 1.3])
+    left, nav_col, about_col, logout_col = st.columns([5.3, 2.0, 1.0, 1.1])
     with left:
         st.markdown(brand_html, unsafe_allow_html=True)
     with nav_col:
@@ -2110,6 +2462,7 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             for index, result in enumerate(results, start=1):
                 render_match(result, index)
             render_candidate_comparison(results)
+        render_contact_and_steps_guidance(top_classifier)
         render_feedback(
             repository,
             st.session_state["latest_input_text"],
