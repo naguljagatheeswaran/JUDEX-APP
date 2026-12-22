@@ -2571,9 +2571,8 @@ LAWYER_RECOMMENDATIONS: dict[str, dict[str, str]] = {
 }
 
 
-def render_sample_chips() -> str:
-    """Render clickable sample-complaint chips and return the chosen text (or '')."""
-    chosen = st.session_state.pop("_sample_chosen", None)
+def render_sample_chips() -> None:
+    """Render clickable sample-complaint chips below the incident text box."""
     st.markdown(
         '<div class="workspace-label">Try a sample complaint</div>',
         unsafe_allow_html=True,
@@ -2585,11 +2584,10 @@ def render_sample_chips() -> str:
                 sample["label"],
                 key=f"sample_{index}",
                 use_container_width=True,
-                help="Click to load this example into the box below.",
+                help="Click to load this example into the box above.",
             ):
                 st.session_state["_sample_chosen"] = sample["text"]
                 st.rerun()
-    return chosen or ""
 
 
 def render_bns_lookup() -> None:
@@ -2723,6 +2721,10 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
     if "analyser_input_widget" not in st.session_state:
         st.session_state["analyser_input_widget"] = ""
 
+    chosen_sample = st.session_state.pop("_sample_chosen", None)
+    if chosen_sample:
+        st.session_state["analyser_input_widget"] = chosen_sample
+
     st.markdown(
         f"""
         <section class="hero">
@@ -2755,11 +2757,6 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
     )
 
     st.markdown('<div class="workspace-label">Describe the incident</div>', unsafe_allow_html=True)
-
-    chosen_sample = render_sample_chips()
-    if chosen_sample:
-        st.session_state["analyser_input_widget"] = chosen_sample
-
     with st.container(border=True):
         input_text = st.text_area(
             "Describe what happened",
@@ -2768,6 +2765,7 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             key="analyser_input_widget",
             help="Avoid sharing Aadhaar numbers, bank account details, passwords, OTPs, addresses, or other sensitive identifiers.",
         )
+        render_sample_chips()
         st.caption(
             "Tip: Write the actions, property or money involved, threats/force, and any online account or message. Do not include passwords, OTPs, or full account numbers."
         )
