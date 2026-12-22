@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import datetime as _dt
 import importlib
 import os
 import random
@@ -200,6 +201,56 @@ st.markdown(
       .section-header .sub { color:#9fb2d4; font-size:.8rem; font-family:'DM Mono',monospace; margin-left:auto; }
       .action-row { display:flex; gap:.5rem; margin-top:.2rem; }
       .soft-caption { color:#8a9ab3; font-family:'DM Mono',monospace; font-size:.72rem; letter-spacing:.06em; }
+
+      /* Sample complaint chips */
+      .st-key-sample_0 button, .st-key-sample_1 button, .st-key-sample_2 button, .st-key-sample_3 button {
+        background:linear-gradient(110deg,#143d93,#245fca) !important;
+        border:1px solid rgba(154,186,247,.20) !important;
+        color:white !important;
+        font-size:.82rem !important;
+        font-weight:600 !important;
+        min-height:2.5rem !important;
+        border-radius:10px !important;
+        text-align:left !important;
+        padding:.55rem .8rem !important;
+        white-space:normal !important;
+      }
+      .st-key-sample_0 button:hover, .st-key-sample_1 button:hover,
+      .st-key-sample_2 button:hover, .st-key-sample_3 button:hover {
+        background:linear-gradient(110deg,#173e94,#2d6bd7) !important;
+        border-color:rgba(241,216,141,.65) !important;
+      }
+
+      /* BNS lookup rows */
+      .bns-lookup-row {
+        border:1px solid rgba(100,131,198,.25);
+        border-radius:10px;
+        padding:.55rem .75rem;
+        margin:.35rem 0;
+        background:rgba(4,10,22,.55);
+        color:#f4f7ff;
+        font-size:.88rem;
+      }
+
+      /* Lawyer recommendation card */
+      .lawyer-card {
+        position:relative; overflow:hidden; margin:1rem 0 1.2rem;
+        padding:1.2rem 1.4rem 1.1rem; border:1px solid rgba(241,207,114,.42);
+        border-radius:18px;
+        background:linear-gradient(135deg,rgba(12,21,41,.78),rgba(6,12,26,.88));
+        box-shadow:0 16px 46px rgba(0,0,0,.28), inset 0 1px rgba(255,255,255,.03);
+      }
+      .lawyer-head { display:flex; align-items:center; gap:.7rem; margin-bottom:.75rem; }
+      .lawyer-icon { width:2.1rem; height:2.1rem; border-radius:10px; display:grid; place-items:center;
+        background:linear-gradient(135deg,#143d93,#245fca); color:#fff; font-size:1.15rem;
+        box-shadow:0 6px 18px rgba(17,51,122,.35); flex-shrink:0; }
+      .lawyer-kicker { color:#d8b85f; font-family:'DM Mono',monospace; font-size:.66rem;
+        letter-spacing:.16em; text-transform:uppercase; margin:0 0 .25rem; }
+      .lawyer-title { color:#fcfbf5; font-family:'Playfair Display',serif; font-size:1.35rem;
+        font-weight:800; line-height:1.15; margin:0; letter-spacing:.02em; }
+      .lawyer-why { color:#dce8ff; font-size:.88rem; line-height:1.6; margin:.5rem 0 0; }
+      .lawyer-foot { color:#a7bbe6; font-size:.74rem; margin-top:.8rem; font-family:'DM Mono',monospace;
+        letter-spacing:.05em; }
 
       @media (max-width:640px) { .block-container{padding:.8rem .75rem 3rem;} .hero{padding:1.2rem;} .hero-title{font-size:1.65rem;} .judex-name{font-size:1.9rem;} .stButton > button{min-height:3rem;font-size:.96rem;} [data-testid="stMetric"]{margin-bottom:.5rem;} .justice-stamp{font-size:1.45rem;padding:.35rem .9rem;} }
     </style>
@@ -2166,6 +2217,40 @@ def render_admin_workspace(
                 unsafe_allow_html=True,
             )
 
+            st.subheader("Fun & polish")
+            st.caption(
+                "Toggle the playful extras for the whole Control Room. Core review, audit, "
+                "and evaluation tools are never affected."
+            )
+            toggle_columns = st.columns(2)
+            for index, (feature_key, (feature_label, feature_help)) in enumerate(
+                FUN_FEATURE_LABELS.items()
+            ):
+                current = bool(
+                    fun_flags.get(
+                        feature_key, FUN_FEATURE_DEFAULTS.get(feature_key, True)
+                    )
+                )
+                with toggle_columns[index % 2]:
+                    new_value = st.toggle(
+                        feature_label,
+                        value=current,
+                        key=f"fun_toggle_{feature_key}",
+                        help=feature_help,
+                    )
+                    if new_value != current:
+                        ok, msg = auth.set_feature_flag(
+                            feature_key, new_value, actor=username
+                        )
+                        if ok:
+                            st.rerun()
+                        else:
+                            st.error(msg)
+            st.caption(
+                "Switching an extra off hides it without deleting notes, scores, or audit history."
+            )
+            st.divider()
+
             st.subheader("Named leadership directory")
             directory_rows = []
             for account_name, profile in ADMIN_DIRECTORY.items():
@@ -2339,7 +2424,307 @@ def render_topbar(
             st.rerun()
 
 
+# ---------------------------------------------------------------------------
+# One-click sample complaints for the public analyser
+# ---------------------------------------------------------------------------
+
+SAMPLE_COMPLAINTS: tuple[dict[str, str], ...] = (
+    {
+        "label": "📱 UPI / Bank OTP Scam",
+        "text": (
+            "Someone called me claiming to be my bank manager and said my account "
+            "was suspended. They asked for the OTP that came on my phone. I shared it "
+            "and within minutes ₹45,000 was transferred out of my account. When I tried "
+            "to call them back, the number was switched off."
+        ),
+    },
+    {
+        "label": "📞 Phone Theft",
+        "text": (
+            "My mobile phone was snatched while I was walking home last night. Two "
+            "people on a motorcycle grabbed it from my hand and rode away. I have the "
+            "IMEI number and purchase bill. I need to file a police complaint and block "
+            "my SIM."
+        ),
+    },
+    {
+        "label": "🛡️ Self-Defense",
+        "text": (
+            "A stranger tried to snatch my bag on the street. I pushed them away and "
+            "they fell and got a minor bruise. I only used force to protect myself and "
+            "my belongings. I did not intend to hurt anyone seriously."
+        ),
+    },
+    {
+        "label": "💬 Criminal Intimidation",
+        "text": (
+            "My neighbour has been sending me threatening messages for the past week, "
+            "saying they will harm my family if I do not sell them my plot at a low "
+            "price. I am scared for my safety and have saved all the messages as proof."
+        ),
+    },
+)
+
+
+# ---------------------------------------------------------------------------
+# Lawyer recommendations by complaint category
+# ---------------------------------------------------------------------------
+
+LAWYER_RECOMMENDATIONS: dict[str, dict[str, str]] = {
+    "Theft": {
+        "type": "Criminal lawyer",
+        "why": "For filing an FIR, dealing with stolen property, and recovering goods.",
+    },
+    "Cyber Fraud": {
+        "type": "Cyber / IT lawyer",
+        "why": "For online fraud, UPI scams, and reporting on cybercrime.gov.in.",
+    },
+    "Cyberbullying": {
+        "type": "Cyber / IT lawyer",
+        "why": "For online harassment, abusive content, and platform complaints.",
+    },
+    "Identity Theft": {
+        "type": "Cyber / IT lawyer",
+        "why": "For impersonation, fake accounts, and identity misuse.",
+    },
+    "Harassment": {
+        "type": "Criminal lawyer",
+        "why": "For repeated unwanted contact and harassment complaints.",
+    },
+    "Physical Assault": {
+        "type": "Criminal lawyer",
+        "why": "For violent offence cases and medico-legal documentation.",
+    },
+    "Financial Scam": {
+        "type": "Criminal / Consumer lawyer",
+        "why": "For fraud, unauthorized payments, and bank disputes.",
+    },
+    "Online Abuse": {
+        "type": "Cyber / IT lawyer",
+        "why": "For abusive posts, doxxing, and online threat reports.",
+    },
+    "Robbery & Snatching": {
+        "type": "Criminal lawyer",
+        "why": "For snatching/robbery FIRs and stolen-item recovery.",
+    },
+    "Extortion": {
+        "type": "Criminal lawyer",
+        "why": "For blackmail, threats, and extortion cases.",
+    },
+    "Cheating": {
+        "type": "Criminal / Consumer lawyer",
+        "why": "For false promises, fraud, and consumer disputes (call 1915).",
+    },
+    "Cheating by Personation": {
+        "type": "Cyber / Criminal lawyer",
+        "why": "For impersonation and fake-profile fraud.",
+    },
+    "Criminal Breach of Trust": {
+        "type": "Criminal lawyer",
+        "why": "For misuse of entrusted property or money.",
+    },
+    "Property Damage": {
+        "type": "Property / Criminal lawyer",
+        "why": "For damage to property and compensation claims.",
+    },
+    "Trespass & House-Breaking": {
+        "type": "Criminal lawyer",
+        "why": "For unlawful entry and forced-entry complaints.",
+    },
+    "Forgery & False Documents": {
+        "type": "Criminal / Civil lawyer",
+        "why": "For forged documents and false records.",
+    },
+    "Criminal Intimidation": {
+        "type": "Criminal lawyer",
+        "why": "For threats and intimidation complaints.",
+    },
+    "Sexual Offence": {
+        "type": "Criminal lawyer",
+        "why": "For sexual offence cases (POCSO if a minor is involved).",
+    },
+    "Kidnapping & Abduction": {
+        "type": "Criminal lawyer",
+        "why": "For kidnapping/abduction — time-critical, call 112 immediately.",
+    },
+    "Wrongful Restraint & Confinement": {
+        "type": "Criminal lawyer",
+        "why": "For unlawful confinement cases.",
+    },
+    "Attempted Murder": {
+        "type": "Criminal lawyer",
+        "why": "For life-threatening offences — emergency legal aid.",
+    },
+    "Public Mischief & Harmful Statements": {
+        "type": "Criminal / Cyber lawyer",
+        "why": "For false statements and harmful public claims.",
+    },
+    "Dowry Death & Matrimonial Cruelty": {
+        "type": "Family lawyer",
+        "why": "For dowry-related and matrimonial cruelty cases.",
+    },
+    "No Crime / Self-Defense": {
+        "type": "Civil / General lawyer",
+        "why": "For civil disputes or confirming lawful self-defense. "
+        "No criminal complaint needed unless an offence is identified.",
+    },
+}
+
+
+def render_sample_chips() -> str:
+    """Render clickable sample-complaint chips and return the chosen text (or '')."""
+    chosen = st.session_state.pop("_sample_chosen", None)
+    st.markdown(
+        '<div class="workspace-label">Try a sample complaint</div>',
+        unsafe_allow_html=True,
+    )
+    cols = st.columns(4)
+    for index, sample in enumerate(SAMPLE_COMPLAINTS):
+        with cols[index % 4]:
+            if st.button(
+                sample["label"],
+                key=f"sample_{index}",
+                use_container_width=True,
+                help="Click to load this example into the box below.",
+            ):
+                st.session_state["_sample_chosen"] = sample["text"]
+                st.rerun()
+    return chosen or ""
+
+
+def render_bns_lookup() -> None:
+    """Compact BNS section catalogue search."""
+    with st.expander("🔎 Quick BNS Section Lookup", expanded=False):
+        st.caption(
+            "Look up any Bharatiya Nyaya Sanhita section by number or keyword. "
+            "This is for reference only — not legal advice."
+        )
+        query = st.text_input(
+            "Search BNS sections",
+            placeholder="e.g. 303, cheating, defamation, theft",
+            key="bns_lookup_query",
+            label_visibility="collapsed",
+        )
+        if query.strip():
+            q = query.strip().lower()
+            matches = []
+            for section in SECTIONS:
+                score = 0
+                if q.isdigit() and section.number == int(q):
+                    score = 100
+                if q in section.title.lower():
+                    score = max(score, 80)
+                if q in section.category.lower():
+                    score = max(score, 60)
+                for term in section.keywords:
+                    if q in term.lower():
+                        score = max(score, 40)
+                if score > 0:
+                    matches.append((score, section))
+            matches.sort(key=lambda x: (-x[0], x[1].number))
+            if matches:
+                for _, section in matches[:20]:
+                    st.markdown(
+                        f"<div class='bns-lookup-row'>"
+                        f"<strong>Section {section.number}</strong> · {section.title}<br>"
+                        f"<small style='color:#9fb2d4'>{section.category}</small>"
+                        f"</div>",
+                        unsafe_allow_html=True,
+                    )
+            else:
+                st.info("No BNS sections matched your search.")
+        else:
+            st.info("Type a section number (e.g. 303) or keyword (e.g. cheating) to search.")
+
+
+def render_lawyer_recommendation(top_classifier: str) -> None:
+    """Recommend a lawyer type based on the detected complaint category."""
+    rec = LAWYER_RECOMMENDATIONS.get(top_classifier)
+    if not rec:
+        return
+    st.markdown(
+        f"""
+        <div class='lawyer-card'>
+          <div class='lawyer-head'>
+            <div class='lawyer-icon'>⚖️</div>
+            <div>
+              <div class='lawyer-kicker'>Suggested legal help</div>
+              <h2 class='lawyer-title'>Consult a {rec['type']}</h2>
+            </div>
+          </div>
+          <div class='lawyer-why'>{rec['why']}</div>
+          <div class='lawyer-foot'>
+            Judex is an information helper, not a law firm. Always consult a qualified
+            legal professional before acting on any result.
+          </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_download_summary(
+    input_text: str,
+    top_classifier: str,
+    results: list,
+    best: object | None,
+) -> None:
+    """Offer a downloadable complaint & BNS summary (.md)."""
+    lines: list[str] = []
+    lines.append("# Judex — Complaint & BNS Summary")
+    lines.append("")
+    lines.append(f"Generated: {_dt.datetime.now(_dt.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')}")
+    lines.append("")
+    lines.append("## Incident Description")
+    lines.append("")
+    lines.append(input_text.strip())
+    lines.append("")
+    lines.append("## Detected Category")
+    lines.append("")
+    lines.append(f"- **Category:** {top_classifier}")
+    lines.append("")
+    lines.append("## Matched BNS Section(s)")
+    lines.append("")
+    if results:
+        for index, result in enumerate(results, start=1):
+            lines.append(
+                f"{index}. **BNS Section {result.section.number}** — {result.section.title}"
+            )
+            lines.append(f"   - Evidence strength: {result.confidence}%")
+            if result.matched_terms:
+                lines.append(f"   - Matched terms: {', '.join(result.matched_terms)}")
+            lines.append("")
+    else:
+        lines.append("- No BNS section matched confidently.")
+        lines.append("")
+    lines.append("## Legal Notice")
+    lines.append("")
+    lines.append(
+        "Judex is a classification and information helper only. It is not a substitute "
+        "for a lawyer and does not provide a definitive determination of which BNS "
+        "provision applies. Please consult a qualified legal professional for legal advice."
+    )
+    lines.append("")
+    lines.append("---")
+    lines.append("*This summary was generated by Judex and is not a legal document.*")
+
+    content = "\n".join(lines)
+    st.download_button(
+        "📄 Download Summary (.md)",
+        data=content,
+        file_name=f"judex_summary_{_dt.datetime.now(_dt.timezone.utc).strftime('%Y%m%d_%H%M%S')}.md",
+        mime="text/markdown",
+        use_container_width=True,
+        key="download_summary",
+    )
 def render_analyser_workspace(repository: FeedbackRepository) -> None:
+    if "analyser_input" not in st.session_state:
+        st.session_state["analyser_input"] = ""
+
+    chosen_sample = render_sample_chips()
+    if chosen_sample:
+        st.session_state["analyser_input"] = chosen_sample
+
     st.markdown(
         f"""
         <section class="hero">
@@ -2375,10 +2760,13 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
     with st.container(border=True):
         input_text = st.text_area(
             "Describe what happened",
+            value=st.session_state["analyser_input"],
             placeholder="Example: Someone called claiming to be my bank manager, asked for my OTP, and money was transferred from my account. They then threatened me when I tried to complain.",
             height=140,
+            key="analyser_input_widget",
             help="Avoid sharing Aadhaar numbers, bank account details, passwords, OTPs, addresses, or other sensitive identifiers.",
         )
+        st.session_state["analyser_input"] = input_text
         st.caption(
             "Tip: Write the actions, property or money involved, threats/force, and any online account or message. Do not include passwords, OTPs, or full account numbers."
         )
@@ -2393,6 +2781,9 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
                 st.session_state["latest_input_text"] = input_text
 
     analysis = st.session_state.get("latest_analysis")
+    top_classifier = ""
+    results = []
+    best = None
     if analysis is not None:
         results = analysis.section_matches
         best = results[0] if results else None
@@ -2430,6 +2821,16 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             top_classifier,
             best.section.number if best is not None else None,
         )
+
+    st.divider()
+    render_lawyer_recommendation(top_classifier)
+    render_download_summary(
+        st.session_state.get("latest_input_text", ""),
+        top_classifier,
+        results,
+        best,
+    )
+    render_bns_lookup()
 
 
 def main() -> None:
