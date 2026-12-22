@@ -30,6 +30,7 @@ if not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes") or not 
 ):
     _judex_feedback_module = importlib.reload(_judex_feedback_module)
 
+from judex.bns_details import get_bns_procedural_info
 from judex.catalogue import OFFICIAL_BNS_URL, SECTION_BY_NUMBER, SECTIONS
 from judex.classifiers import CLASSIFIERS, TopicClassifier
 from judex.engine import JudexEngine
@@ -1024,6 +1025,13 @@ def render_match(match: Match, rank: int) -> None:
             st.progress(match.confidence)
         if match.matched_terms:
             st.caption("Matched terms: " + ", ".join(match.matched_terms))
+        info = get_bns_procedural_info(match.section)
+        with st.expander("Plain-language BNS details"):
+            st.markdown(
+                f"- **Punishment:** {info.punishment}\n"
+                f"- **Cognizable:** {info.cognizable} · **Bailable:** {info.bailable}\n"
+                f"- **Compoundable:** {info.compoundable} · **Triable by:** {info.triable_by}"
+            )
         st.markdown(
             "<div class='result-note'>Evidence strength is a ranking signal, not the probability that a legal provision applies. Review the facts and the official text before relying on a result.</div>",
             unsafe_allow_html=True,
@@ -1897,11 +1905,24 @@ def render_admin_workspace(
             key="queue_search_input",
             placeholder="Search complaint text or complaint category",
         )
+        low_conf_only = st.checkbox(
+            "Low-confidence / disagreed only",
+            value=False,
+            key="queue_low_conf_only",
+        )
         pending_rows = (
             repository.search(queue_search, status="pending", limit=500)
             if queue_search.strip()
             else repository.pending()
         )
+        if low_conf_only:
+            pending_rows = [
+                r
+                for r in pending_rows
+                if r["suggested_section"] is None
+                or r["verdict"] == "incorrect"
+                or r["classifier_verdict"] == "incorrect"
+            ]
         if not pending_rows:
             st.success("Review queue is clear. No feedback is waiting for review.")
         else:
@@ -2805,6 +2826,33 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
                 analysis = engine.analyse(input_text)
                 st.session_state["latest_analysis"] = analysis
                 st.session_state["latest_input_text"] = input_text
+                history = list(st.session_state.get("analysis_history", []))
+                top_cat = max(
+                    analysis.classifier_probabilities,
+                    key=analysis.classifier_probabilities.get,
+                )
+                top_sec = (
+                    f"BNS {analysis.section_matches[0].section.number} ({analysis.section_matches[0].confidence}%)"
+                    if analysis.section_matches
+                    else "None"
+                )
+                history.insert(
+                    0,
+                    {
+                        "snippet": input_text.strip()[:90],
+                        "category": top_cat,
+                        "top_section": top_sec,
+                    },
+                )
+                st.session_state["analysis_history"] = history[:5]
+
+    history = st.session_state.get("analysis_history", [])
+    if history:
+        with st.expander(f"Session history & comparison ({len(history)})"):
+            st.dataframe(pd.DataFrame(history), hide_index=True, use_container_width=True)
+            if st.button("Clear session history", key="clear_analysis_history"):
+                st.session_state.pop("analysis_history", None)
+                st.rerun()
 
     analysis = st.session_state.get("latest_analysis")
     top_classifier = ""
