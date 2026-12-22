@@ -1838,9 +1838,6 @@ def render_admin_workspace(
             render_model_tarot()
 
     with tab_queue:
-        if role_at_least(role, "admin") and fun_flags["bns_game"]:
-            with st.expander("🎯 Guess the BNS Section · held-out training game", expanded=False):
-                render_bns_game(auth, username)
         with st.expander("📞 Escalation — whom to contact & what to do", expanded=False):
             render_escalation_guide()
         queue_search = st.text_input(
@@ -2168,40 +2165,6 @@ def render_admin_workspace(
                 """,
                 unsafe_allow_html=True,
             )
-
-            st.subheader("Fun & polish")
-            st.caption(
-                "Toggle the playful extras for the whole Control Room. Core review, audit, "
-                "and evaluation tools are never affected."
-            )
-            toggle_columns = st.columns(2)
-            for index, (feature_key, (feature_label, feature_help)) in enumerate(
-                FUN_FEATURE_LABELS.items()
-            ):
-                current = bool(
-                    fun_flags.get(
-                        feature_key, FUN_FEATURE_DEFAULTS.get(feature_key, True)
-                    )
-                )
-                with toggle_columns[index % 2]:
-                    new_value = st.toggle(
-                        feature_label,
-                        value=current,
-                        key=f"fun_toggle_{feature_key}",
-                        help=feature_help,
-                    )
-                    if new_value != current:
-                        ok, msg = auth.set_feature_flag(
-                            feature_key, new_value, actor=username
-                        )
-                        if ok:
-                            st.rerun()
-                        else:
-                            st.error(msg)
-            st.caption(
-                "Switching an extra off hides it without deleting notes, scores, or audit history."
-            )
-            st.divider()
 
             st.subheader("Named leadership directory")
             directory_rows = []
