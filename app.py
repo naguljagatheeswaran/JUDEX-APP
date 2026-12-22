@@ -45,6 +45,7 @@ from judex.feedback import (
     role_at_least,
 )
 from judex.matcher import BNSMatcher, Match, ScoringProfile
+from judex.safety import build_complaint_draft, detect_safety_helplines, redact_pii
 
 if get_script_run_ctx() is None and __name__ == "__main__":
     print("Launching Streamlit app...")
@@ -1486,7 +1487,7 @@ def render_feedback(
         unsafe_allow_html=True,
     )
     st.caption(
-        "Feedback is stored as pending. It affects the model only after an admin reviews and approves it."
+        "Feedback is stored as pending. Sensitive identifiers (phone, email, OTP, Aadhaar, account numbers) are automatically masked before saving."
     )
     classifier_options = {item.name: item.name for item in CLASSIFIERS}
     options = {f"Section {item.number} — {item.title}": item.number for item in SECTIONS}
@@ -1513,7 +1514,7 @@ def render_feedback(
     if submitted:
         selected_section = options[selected_label]
         repository.submit(
-            input_text=input_text,
+            input_text=redact_pii(input_text),
             suggested_section=suggested_section,
             selected_section=selected_section,
             verdict=verdict.lower(),
@@ -2757,6 +2758,32 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
     )
 
     st.markdown('<div class="workspace-label">Describe the incident</div>', unsafe_allow_html=True)
+    with st.expander("Guided intake (optional) — build your description step by step"):
+        g_col1, g_col2 = st.columns(2)
+        with g_col1:
+            g_what = st.text_input("What happened?", placeholder="e.g. Someone took my phone / asked for OTP", key="guided_what")
+            g_when_where = st.text_input("When & where?", placeholder="e.g. Yesterday evening at the metro station", key="guided_when_where")
+            g_who = st.text_input("Who was involved?", placeholder="e.g. Unknown caller / neighbour", key="guided_who")
+        with g_col2:
+            g_loss = st.text_input("Money, property, or injury?", placeholder="e.g. Rs 15,000 via UPI / bruised arm", key="guided_loss")
+            g_threat = st.text_input("Threats or force used?", placeholder="e.g. Threatened to leak photos", key="guided_threat")
+            g_evidence = st.text_input("Evidence available?", placeholder="e.g. Screenshots, transaction ID, CCTV", key="guided_evidence")
+        if st.button("Fill description from answers", key="guided_fill_btn", use_container_width=True):
+            parts = [
+                f"{g_what.strip()}." if g_what.strip() else "",
+                f"It happened {g_when_where.strip()}." if g_when_where.strip() else "",
+                f"Involved: {g_who.strip()}." if g_who.strip() else "",
+                f"Loss or injury: {g_loss.strip()}." if g_loss.strip() else "",
+                f"Threats or force: {g_threat.strip()}." if g_threat.strip() else "",
+                f"Evidence: {g_evidence.strip()}." if g_evidence.strip() else "",
+            ]
+            composed = " ".join(p for p in parts if p).strip()
+            if composed:
+                st.session_state["analyser_input_widget"] = composed
+                st.rerun()
+            else:
+                st.warning("Fill at least one field above first.")
+
     with st.container(border=True):
         input_text = st.text_area(
             "Describe what happened",
@@ -2814,6 +2841,28 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
                 render_match(result, index)
             render_candidate_comparison(results)
         render_contact_and_steps_guidance(top_classifier)
+        latest_text = st.session_state.get("latest_input_text", "")
+        is_urgent, helplines = detect_safety_helplines(latest_text, top_classifier)
+        if is_urgent:
+            st.error(
+                "Immediate safety notice: If someone is in immediate danger, injured, or a minor is at risk, "
+                "call Emergency Services (**112**) or Childline (**1098**) right away."
+            )
+        with st.expander("Helplines & reporting portals", expanded=is_urgent):
+            for label, detail in helplines:
+                st.markdown(f"- **{label}:** {detail}")
+
+        draft_md = build_complaint_draft(latest_text, top_classifier, results)
+        with st.expander("Written complaint draft & evidence checklist"):
+            st.markdown(draft_md)
+            st.download_button(
+                "Download complaint draft (.md)",
+                data=draft_md.encode("utf-8"),
+                file_name="judex_complaint_draft.md",
+                mime="text/markdown",
+                key="download_complaint_draft",
+                use_container_width=True,
+            )
         render_feedback(
             repository,
             st.session_state["latest_input_text"],
