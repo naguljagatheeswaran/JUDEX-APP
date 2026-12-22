@@ -1818,8 +1818,6 @@ def render_admin_workspace(
         unsafe_allow_html=True,
     )
 
-    render_justice_stamp()
-
     tab_names = [
         "Overview",
         f"Review Queue ({pending_count})",
