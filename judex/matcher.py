@@ -8,10 +8,12 @@ sections.
 """
 from __future__ import annotations
 
+import hashlib
 import math
 import numpy as np
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Iterable, Mapping
 
 from sklearn.feature_extraction.text import ENGLISH_STOP_WORDS, TfidfVectorizer
@@ -61,6 +63,93 @@ _GENERIC_KEYWORDS = set(ENGLISH_STOP_WORDS) | {
     "using", "use", "away", "house", "home", "bank", "money", "harm",
 }
 
+_CURATED_CENTROIDS_PATH = Path(__file__).with_name("curated_centroids.npz")
+_RULE_TABLES_CACHE: tuple[
+    tuple[int, ...],
+    dict[int, re.Pattern[str] | None],
+    dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
+    dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
+] | None = None
+
+
+def _curated_examples_signature(curated_examples: Iterable[tuple[str, int]]) -> str:
+    digest = hashlib.sha256()
+    for text, label in curated_examples:
+        digest.update(f"{label}\0{text}\0".encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _build_rule_tables(
+    sections: tuple[BNSSection, ...],
+) -> tuple[
+    dict[int, re.Pattern[str] | None],
+    dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
+    dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
+]:
+    """Compile rule/keyword regexes once per process, not per matcher instance.
+
+    Rebuilding ~7,000 regexes on every rank() call overflows Python's regex
+    cache and dominates inference latency.
+    """
+    global _RULE_TABLES_CACHE
+    section_key = tuple(section.number for section in sections)
+    if _RULE_TABLES_CACHE is not None and _RULE_TABLES_CACHE[0] == section_key:
+        return _RULE_TABLES_CACHE[1:]
+
+    titles: dict[int, re.Pattern[str] | None] = {}
+    rules: dict[int, tuple[tuple[re.Pattern[str], float, str], ...]] = {}
+    keywords: dict[int, tuple[tuple[re.Pattern[str], float, str], ...]] = {}
+    for section in sections:
+        title = normalise(section.title)
+        titles[section.number] = (
+            re.compile(r"(?<!\w)" + re.escape(title) + r"(?!\w)") if title else None
+        )
+        rules[section.number] = tuple(
+            (
+                re.compile(r"(?<!\w)" + re.escape(normalise(phrase)) + r"(?!\w)"),
+                float(weight),
+                phrase,
+            )
+            for phrase, weight in RULES.get(section.number, ())
+        )
+        keywords[section.number] = tuple(
+            (
+                re.compile(r"(?<!\w)" + re.escape(clean) + r"(?!\w)"),
+                min(float(weight), 3.0) * (1.2 if len(clean.split()) > 1 else 0.65),
+                term,
+            )
+            for term, weight in section.keywords.items()
+            for clean in (normalise(term),)
+            if clean and not (
+                len(clean.split()) == 1
+                and (len(clean) <= 3 or clean in _GENERIC_KEYWORDS)
+            )
+        )
+    if section_key == tuple(section.number for section in SECTIONS):
+        _RULE_TABLES_CACHE = (section_key, titles, rules, keywords)
+    return titles, rules, keywords
+
+
+def _load_curated_centroids(
+    signature: str, word_dim: int, char_dim: int
+) -> tuple[list[int], np.ndarray, np.ndarray] | None:
+    """Load precomputed curated centroids when they match the bundled dataset."""
+    if not _CURATED_CENTROIDS_PATH.exists():
+        return None
+    try:
+        with np.load(_CURATED_CENTROIDS_PATH, allow_pickle=False) as data:
+            if str(data["signature"].item()) != signature:
+                return None
+            word = np.asarray(data["word"], dtype=np.float64)
+            char = np.asarray(data["char"], dtype=np.float64)
+            if word.shape[1] != word_dim or char.shape[1] != char_dim:
+                return None
+            labels = [int(label) for label in data["labels"].tolist()]
+            return labels, word, char
+    except (OSError, ValueError, KeyError):
+        return None
+
+
 def _token_set(text: str) -> set[str]:
     return set(re.findall(r"[a-z0-9]+", normalise(text)))
 
@@ -74,14 +163,15 @@ class BNSMatcher:
         approved_examples: Iterable[tuple[str, int]] = (),
         curated_examples: Iterable[tuple[str, int]] = (),
         profile: ScoringProfile | None = None,
+        curated_signature: str | None = None,
     ) -> None:
         self.sections = tuple(sections)
         self.profile = profile or ScoringProfile()
         self._by_number = {section.number: section for section in self.sections}
-        self._curated_examples = [
-            (normalise(text), int(label))
+        raw_curated = [
+            (text, int(label))
             for text, label in curated_examples
-            if int(label) in self._by_number and normalise(text)
+            if int(label) in self._by_number
         ]
         self._approved_examples = [
             (normalise(text), int(label))
@@ -110,6 +200,35 @@ class BNSMatcher:
         self._word_profiles = self._word_vectorizer.fit_transform(self._profiles)
         self._char_profiles = self._char_vectorizer.fit_transform(self._profiles)
 
+        (
+            self._title_patterns,
+            self._compiled_rules,
+            self._compiled_keywords,
+        ) = _build_rule_tables(self.sections)
+
+        # Try the precomputed curated centroids before normalising/vectorising
+        # tens of thousands of bundled complaint rows.
+        if curated_signature is None and raw_curated and _CURATED_CENTROIDS_PATH.exists():
+            curated_signature = _curated_examples_signature(raw_curated)
+        cached = (
+            _load_curated_centroids(
+                curated_signature,
+                len(self._word_vectorizer.vocabulary_),
+                len(self._char_vectorizer.vocabulary_),
+            )
+            if curated_signature
+            else None
+        )
+        self._curated_examples: list[tuple[str, int]] = []
+        if cached is not None:
+            self._curated_labels, self._curated_word, self._curated_char = cached
+        else:
+            self._curated_examples = [
+                (normalise(text), label)
+                for text, label in raw_curated
+                if normalise(text)
+            ]
+
         if self._approved_examples:
             texts = [text for text, _ in self._approved_examples]
             raw_word = self._word_vectorizer.transform(texts)
@@ -128,7 +247,7 @@ class BNSMatcher:
             self._approved_char = None
             self._approved_labels = []
 
-        if self._curated_examples:
+        if cached is None and self._curated_examples:
             texts = [text for text, _ in self._curated_examples]
             raw_word = self._word_vectorizer.transform(texts)
             raw_char = self._char_vectorizer.transform(texts)
@@ -143,7 +262,7 @@ class BNSMatcher:
                 np.asarray(raw_char[[i for i, (_, lab) in enumerate(self._curated_examples) if lab == label]].mean(axis=0)).ravel()
                 for label in self._curated_labels
             ])
-        else:
+        elif cached is None:
             self._curated_word = None
             self._curated_char = None
             self._curated_labels = []
@@ -164,24 +283,21 @@ class BNSMatcher:
         # "Theft" or "Punishment for rape", where generic semantic
         # similarity can otherwise favour a neighbouring provision.
         title = normalise(section.title)
-        if title and len(title.split()) >= 1:
-            if re.search(r"(?<!\w)" + re.escape(title) + r"(?!\w)", text):
-                evidence.append(f"section title: {section.title}")
-                score += 10.0 if len(title.split()) >= 2 else 8.0
+        title_pattern = self._title_patterns.get(section.number)
+        if title_pattern and title_pattern.search(text):
+            evidence.append(f"section title: {section.title}")
+            score += 10.0 if len(title.split()) >= 2 else 8.0
 
-        for phrase, weight in RULES.get(section.number, ()):
-            if re.search(r"(?<!\w)" + re.escape(normalise(phrase)) + r"(?!\w)", text):
+        for pattern, weight, phrase in self._compiled_rules.get(section.number, ()):
+            if pattern.search(text):
                 evidence.append(phrase)
                 score += weight
         # Generic catalogue keywords are useful, but cap them heavily so a
         # single word such as "money" cannot dominate a fact pattern.
-        for term, weight in section.keywords.items():
-            clean = normalise(term)
-            if not clean or (len(clean.split()) == 1 and (len(clean) <= 3 or clean in _GENERIC_KEYWORDS)):
-                continue
-            if re.search(r"(?<!\w)" + re.escape(clean) + r"(?!\w)", text):
+        for pattern, weight, term in self._compiled_keywords.get(section.number, ()):
+            if pattern.search(text):
                 evidence.append(term)
-                score += min(float(weight), 3.0) * (1.2 if len(clean.split()) > 1 else 0.65)
+                score += weight
         value = min(1.0, 1.0 - math.exp(-score / 6.0))
         # Context penalties stop broad offences from beating more specific
         # fact patterns when both share a generic word.
@@ -222,31 +338,42 @@ class BNSMatcher:
         match = re.search(r"\b(?:bns\s+)?section\s+(\d{1,3})\b", text)
         return int(match.group(1)) if match else None
 
-    def rank(
+    def prepare(self, input_text: str) -> dict[str, object] | None:
+        """Compute text-only signals once so multiple ranking passes can reuse them."""
+        clean_text = normalise(input_text)
+        if not clean_text:
+            return None
+        q_word = self._word_vectorizer.transform([clean_text])
+        q_char = self._char_vectorizer.transform([clean_text])
+        word_scores = cosine_similarity(q_word, self._word_profiles).ravel()
+        char_scores = cosine_similarity(q_char, self._char_profiles).ravel()
+        return {
+            "explicit": self._extract_explicit_section(clean_text),
+            "approved": self._approved_similarity(q_word, q_char),
+            "curated": self._curated_similarity(q_word, q_char),
+            "semantic_scores": 0.62 * word_scores + 0.38 * char_scores,
+            "rule_evidence": [
+                self._rule_evidence(clean_text, section) for section in self.sections
+            ],
+        }
+
+    def rank_prepared(
         self,
-        input_text: str,
+        prepared: dict[str, object],
         limit: int = 3,
         classifier_probabilities: Mapping[str, float] | None = None,
         classifier_sections: Mapping[str, tuple[int, ...]] | None = None,
     ) -> list[Match]:
-        clean_text = normalise(input_text)
-        if not clean_text:
-            return []
-
-        explicit = self._extract_explicit_section(clean_text)
-        # Vectorize the query once. Older versions transformed the same text
-        # up to three times during one prediction.
-        q_word = self._word_vectorizer.transform([clean_text])
-        q_char = self._char_vectorizer.transform([clean_text])
-        approved = self._approved_similarity(q_word, q_char)
-        curated = self._curated_similarity(q_word, q_char)
-        word_scores = cosine_similarity(q_word, self._word_profiles).ravel()
-        char_scores = cosine_similarity(q_char, self._char_profiles).ravel()
-        semantic_scores = 0.62 * word_scores + 0.38 * char_scores
+        """Rank sections using signals already computed by :meth:`prepare`."""
+        explicit = prepared["explicit"]
+        approved = prepared["approved"]
+        curated = prepared["curated"]
+        semantic_scores = prepared["semantic_scores"]
+        rule_evidence = prepared["rule_evidence"]
 
         matches: list[Match] = []
         for i, section in enumerate(self.sections):
-            keyword_score, evidence = self._rule_evidence(clean_text, section)
+            keyword_score, evidence = rule_evidence[i]
             semantic = float(max(0.0, semantic_scores[i]))
             learned = max(float(approved.get(section.number, 0.0)), float(curated.get(section.number, 0.0)))
 
@@ -318,6 +445,22 @@ class BNSMatcher:
         matches.sort(key=lambda m: (m.confidence, m.keyword_score, m.semantic_score), reverse=True)
         return matches[:limit]
 
+    def rank(
+        self,
+        input_text: str,
+        limit: int = 3,
+        classifier_probabilities: Mapping[str, float] | None = None,
+        classifier_sections: Mapping[str, tuple[int, ...]] | None = None,
+    ) -> list[Match]:
+        prepared = self.prepare(input_text)
+        if prepared is None:
+            return []
+        return self.rank_prepared(
+            prepared,
+            limit=limit,
+            classifier_probabilities=classifier_probabilities,
+            classifier_sections=classifier_sections,
+        )
 
     def rank_many(self, input_texts: Iterable[str], limit: int = 3) -> list[list[Match]]:
         """Fast batch profile ranking for the always-on regression suite.

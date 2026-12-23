@@ -25,13 +25,13 @@ The Control Room is a protected workspace separated from the public complaint an
 | `admin2` | Akash Jain | Admin |
 | `admin3` | Kabir Gupta | Admin |
 
-- **Overview** — review workload, 14-day feedback trend, user verdicts, approved training signals, and an admin-only Model Tarot draw for morale. Team Chat is docked to the right edge on desktop and falls back into the page flow on narrow screens.
-- **Review Queue** — search feedback, bulk approve/reject, correct labels before approving, and an admin-only “Guess the BNS Section” trainer with a persistent scoreboard.
+- **Overview** — review workload, 14-day feedback trend, user verdicts, and approved training signals.
+- **Review Queue** — search feedback, bulk approve/reject, correct labels before approving, scenario escalation guidance, and a low-confidence / disagreed-only filter.
 - **Reviewed History** — search, re-review, and download a filtered CSV.
-- **Notes** — the Note Wall: everyone signed in can post and read; administrators can add emoji reactions and pin evidence to the red-string board; only the author or `admin0` can delete a note.
+- **Notes** — shared Note Wall: everyone signed in can post and read; only the author or `admin0` can delete a note.
 - **Model Evaluation** — held-out prototype metrics.
 - **Team & Security** — password change, account directory, account creation, and filterable audit log.
-- **Superadmin Console (`admin0` only)** — named leadership directory, role changes, password resets, a What-if Lab for sandboxing scoring weights and confidence gates on the 23 held-out cases, fun-feature toggles for Model Tarot, the BNS guessing game, Note Wall extras, rubber-stamp actions, and the Mentalist, full feedback/audit exports, and rejected-feedback purge.
+- **Superadmin Console (`admin0` only)** — named leadership directory, role changes, password resets, a What-if Lab for sandboxing scoring weights and confidence gates on the 23 held-out cases, a Code & Example Studio (read-only source viewer, live approved-example authoring, and raw-signal test runner), full feedback/audit exports, and rejected-feedback purge.
 
 Authority is enforced in the data layer: `reviewer < admin < superadmin`. Only `admin0` can be a superadmin, cannot be disabled or demoted, and is the only account allowed to change roles, reset other passwords, export all data, or purge records. Legacy accounts are migrated to this hierarchy once at startup without overwriting later deliberate role changes.
 

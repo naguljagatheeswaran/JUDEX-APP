@@ -48,8 +48,11 @@ class JudexEngine:
         if top_category == NO_CRIME_CATEGORY:
             return Analysis(probabilities, [], ())
 
-        matches = self.matcher.rank(
-            text,
+        prepared = self.matcher.prepare(text)
+        if prepared is None:
+            return Analysis(probabilities, [], ())
+        matches = self.matcher.rank_prepared(
+            prepared,
             classifier_probabilities=probabilities,
             classifier_sections=self.classifier_sections,
         )
@@ -63,8 +66,8 @@ class JudexEngine:
         for category, probability in ordered:
             if len(related) >= 3 or probability < max(0.12, top_probability * 0.42):
                 break
-            category_matches = self.matcher.rank(
-                text,
+            category_matches = self.matcher.rank_prepared(
+                prepared,
                 limit=3,
                 classifier_probabilities={category: 1.0},
                 classifier_sections=self.classifier_sections,

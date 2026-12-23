@@ -78,21 +78,6 @@ NAMED_ADMINS = ADMIN_DIRECTORY
 
 ROLE_RANK = {"reviewer": 1, "admin": 2, "superadmin": 3}
 
-#: Emoji palette for the admin Note Wall. Kept here so the repository rejects
-#: arbitrary values even if the UI is changed later.
-NOTE_REACTIONS = ("⚖️", "🔨", "☕", "😂", "👀", "🚩")
-
-#: Optional extras that the superadmin can turn off from the console. They are
-#: stored in ``admin_meta`` and default to on so existing deployments keep the
-#: same behaviour until a toggle is deliberately changed.
-FUN_FEATURE_DEFAULTS: dict[str, bool] = {
-    "model_tarot": True,
-    "bns_game": True,
-    "note_wall": True,
-    "rubber_stamps": True,
-    "mentalist": True,
-}
-
 
 def _normalise_username(username: str) -> str:
     return (username or "").strip().lower()
@@ -1016,144 +1001,11 @@ class AdminAuthRepository:
         return True, "Note posted."
 
     def list_notes(self, limit: int = 100) -> list[Any]:
-        """Return shared admin notes, pinned evidence first, then newest."""
+        """Return shared admin notes, newest first."""
         with self._connect() as connection:
             return connection.execute(
                 """SELECT id, author, content, pinned, created_at
-                   FROM admin_notes ORDER BY pinned DESC, id DESC LIMIT ?""",
-                (max(1, int(limit)),),
-            ).fetchall()
-
-    def set_note_pinned(
-        self, note_id: int, actor: str, pinned: bool = True
-    ) -> tuple[bool, str]:
-        """Pin or unpin a note on the evidence board (admin and above)."""
-        normalized = _normalise_username(actor)
-        actor_role = self.get_active_role(normalized)
-        if not role_at_least(actor_role, "admin"):
-            return False, "Only administrators can pin notes to the evidence board."
-        with self._connect() as connection:
-            cursor = connection.execute(
-                "UPDATE admin_notes SET pinned = ? WHERE id = ?",
-                (1 if pinned else 0, int(note_id)),
-            )
-            if cursor.rowcount == 0:
-                return False, "Note not found."
-        self.audit(normalized, "note_pinned" if pinned else "note_unpinned", f"note_id={note_id}")
-        return True, "Pinned to the evidence board." if pinned else "Removed from the evidence board."
-
-    def toggle_note_reaction(
-        self, note_id: int, actor: str, emoji: str
-    ) -> tuple[bool, str]:
-        """Add or remove one emoji reaction on a note (admin and above)."""
-        normalized = _normalise_username(actor)
-        actor_role = self.get_active_role(normalized)
-        if not role_at_least(actor_role, "admin"):
-            return False, "Only administrators can react on the Note Wall."
-        if emoji not in NOTE_REACTIONS:
-            return False, "Unsupported reaction."
-        with self._connect() as connection:
-            note = connection.execute(
-                "SELECT 1 FROM admin_notes WHERE id = ?", (int(note_id),)
-            ).fetchone()
-            if not note:
-                return False, "Note not found."
-            existing = connection.execute(
-                """SELECT id FROM admin_note_reactions
-                   WHERE note_id = ? AND username = ? AND emoji = ?""",
-                (int(note_id), normalized, emoji),
-            ).fetchone()
-            if existing:
-                connection.execute(
-                    "DELETE FROM admin_note_reactions WHERE id = ?", (existing["id"],)
-                )
-                return True, "Reaction removed."
-            connection.execute(
-                """INSERT INTO admin_note_reactions (note_id, username, emoji, created_at)
-                   VALUES (?, ?, ?, ?)""",
-                (int(note_id), normalized, emoji, self._now().isoformat()),
-            )
-        return True, "Reaction added."
-
-    def note_reactions(self, note_ids: list[int]) -> list[Any]:
-        """Return every reaction for the given notes, oldest first."""
-        ids = [int(note_id) for note_id in note_ids]
-        if not ids:
-            return []
-        placeholders = ",".join("?" for _ in ids)
-        with self._connect() as connection:
-            return connection.execute(
-                f"""SELECT note_id, username, emoji FROM admin_note_reactions
-                    WHERE note_id IN ({placeholders}) ORDER BY created_at ASC""",
-                ids,
-            ).fetchall()
-
-    def record_game_result(self, username: str, correct: bool) -> tuple[bool, str]:
-        """Persist one Guess-the-BNS-Section answer for the Review Queue board."""
-        normalized = _normalise_username(username)
-        if not normalized:
-            return False, "A signed-in account is required."
-        with self._connect() as connection:
-            row = connection.execute(
-                "SELECT played, correct, streak, best_streak FROM admin_game_scores WHERE username = ?",
-                (normalized,),
-            ).fetchone()
-            if row:
-                played = int(row["played"]) + 1
-                correct_count = int(row["correct"]) + int(bool(correct))
-                streak = int(row["streak"]) + 1 if correct else 0
-                best_streak = max(int(row["best_streak"]), streak)
-                connection.execute(
-                    """UPDATE admin_game_scores
-                       SET played = ?, correct = ?, streak = ?, best_streak = ?, updated_at = ?
-                       WHERE username = ?""",
-                    (
-                        played,
-                        correct_count,
-                        streak,
-                        best_streak,
-                        self._now().isoformat(),
-                        normalized,
-                    ),
-                )
-            else:
-                played = 1
-                correct_count = int(bool(correct))
-                streak = 1 if correct else 0
-                best_streak = streak
-                connection.execute(
-                    """INSERT INTO admin_game_scores
-                       (username, played, correct, streak, best_streak, updated_at)
-                       VALUES (?, ?, ?, ?, ?, ?)""",
-                    (
-                        normalized,
-                        played,
-                        correct_count,
-                        streak,
-                        best_streak,
-                        self._now().isoformat(),
-                    ),
-                )
-        return True, "Score recorded."
-
-    def game_stats(self, username: str) -> Any:
-        """Return the signed-in player's game record, if they have played."""
-        normalized = _normalise_username(username)
-        with self._connect() as connection:
-            return connection.execute(
-                """SELECT username, played, correct, streak, best_streak, updated_at
-                   FROM admin_game_scores WHERE username = ?""",
-                (normalized,),
-            ).fetchone()
-
-    def game_leaderboard(self, limit: int = 20) -> list[Any]:
-        """Return the Review Queue scoreboard, most correct answers first."""
-        with self._connect() as connection:
-            return connection.execute(
-                """SELECT username, played, correct, streak, best_streak, updated_at
-                   FROM admin_game_scores
-                   ORDER BY correct DESC, best_streak DESC, played ASC
-                   LIMIT ?""",
+                   FROM admin_notes ORDER BY id DESC LIMIT ?""",
                 (max(1, int(limit)),),
             ).fetchall()
 
@@ -1173,9 +1025,6 @@ class AdminAuthRepository:
                 return False, "Note not found."
             if not superuser and row["author"] != normalized:
                 return False, "Only the author or superadmin can delete this note."
-            connection.execute(
-                "DELETE FROM admin_note_reactions WHERE note_id = ?", (int(note_id),)
-            )
             connection.execute("DELETE FROM admin_notes WHERE id = ?", (int(note_id),))
         self.audit(normalized, "note_deleted", f"note_id={note_id}")
         return True, "Note deleted."
@@ -1270,59 +1119,6 @@ class AdminAuthRepository:
                 "INSERT INTO admin_audit_log (username, action, details, created_at) VALUES (?, ?, ?, ?)",
                 (username, action, details, self._now().isoformat()),
             )
-
-    def get_feature_flags(self) -> dict[str, bool]:
-        """Return the persisted on/off state of the optional fun features.
-
-        Reads are resilient: if the database is unavailable or the
-        ``admin_meta`` table cannot be queried (for example a bare ``%`` LIKE
-        wildcard is mis-parsed by the PostgreSQL driver), fall back to the
-        built-in defaults so the Control Room keeps working and every fun
-        extra stays enabled by default.
-        """
-        flags = dict(FUN_FEATURE_DEFAULTS)
-        try:
-            with self._connect() as connection:
-                rows = connection.execute(
-                    "SELECT key, value FROM admin_meta WHERE key LIKE ?",
-                    ("feature:%",),
-                ).fetchall()
-            for row in rows:
-                name = str(row["key"]).split(":", 1)[-1]
-                if name in flags:
-                    flags[name] = str(row["value"]).strip() == "1"
-        except Exception:
-            # Keep defaults (all fun features on) rather than breaking the
-            # admin workspace on a transient database error.
-            flags = dict(FUN_FEATURE_DEFAULTS)
-        return flags
-
-    def set_feature_flag(
-        self, name: str, enabled: bool, actor: str | None = None
-    ) -> tuple[bool, str]:
-        """Persist a fun-feature toggle and record the change in the audit log."""
-        if name not in FUN_FEATURE_DEFAULTS:
-            return False, "Unknown feature toggle."
-        if not self.is_superadmin_actor(actor):
-            return False, "Only the highest-authority administrator can change this setting."
-        normalized = _normalise_username(actor)
-        try:
-            with self._connect() as connection:
-                connection.execute(
-                    "INSERT INTO admin_meta (key, value) VALUES (?, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (f"feature:{name}", "1" if enabled else "0"),
-                )
-            if normalized:
-                self.audit(
-                    normalized,
-                    "feature_toggled",
-                    f"{name}={'on' if enabled else 'off'}",
-                )
-        except Exception as exc:  # pragma: no cover - defensive DB fallback
-            return False, f"Could not persist toggle: {exc}"
-        label = name.replace("_", " ").title()
-        return True, f"{label} turned {'on' if enabled else 'off'}."
 
     def authenticate(self, username: str, password: str) -> tuple[bool, str | None, str]:
         username = username.strip().lower()
