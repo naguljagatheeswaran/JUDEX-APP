@@ -6,9 +6,11 @@ import base64
 import csv
 import datetime as _dt
 import hashlib
+import html
 import importlib
 import inspect
 import os
+import re
 import subprocess
 import sys
 import time
@@ -206,6 +208,32 @@ st.markdown(
         border-color:rgba(241,216,141,.65) !important;
       }
 
+      /* Why-this-section breakdown */
+      .term-row { display:flex; flex-wrap:wrap; gap:.35rem; margin:.2rem 0 .55rem; }
+      .term-pill { display:inline-flex; align-items:center; padding:.18rem .55rem; border-radius:999px; border:1px solid rgba(241,207,114,.45); background:rgba(241,207,114,.12); color:#ffe9ac; font-family:'DM Mono',monospace; font-size:.68rem; }
+      .evidence-text { line-height:1.8; font-size:.92rem; color:#e8eeff; background:rgba(4,10,22,.62); border:1px solid rgba(100,131,198,.28); border-radius:12px; padding:.85rem 1rem; }
+      .evidence-text mark { background:rgba(241,207,114,.32); color:#fff6d8; border-radius:4px; padding:0 .18rem; box-shadow:inset 0 0 0 1px rgba(241,207,114,.42); }
+      .why-formula { color:#b9c7e4; font-family:'DM Mono',monospace; font-size:.7rem; letter-spacing:.03em; margin-top:.2rem; }
+
+      /* Viva demo presets */
+      .st-key-demo_0 button, .st-key-demo_1 button, .st-key-demo_2 button, .st-key-demo_3 button {
+        background:linear-gradient(110deg,#3b1d6e,#6d28d9) !important;
+        border:1px dashed rgba(216,180,254,.5) !important;
+        color:#f5e8ff !important;
+        font-size:.8rem !important;
+        font-weight:600 !important;
+        min-height:2.4rem !important;
+        border-radius:10px !important;
+        text-align:left !important;
+        padding:.5rem .75rem !important;
+        white-space:normal !important;
+      }
+      .st-key-demo_0 button:hover, .st-key-demo_1 button:hover,
+      .st-key-demo_2 button:hover, .st-key-demo_3 button:hover {
+        background:linear-gradient(110deg,#4c1d95,#7c3aed) !important;
+        border-color:rgba(241,216,141,.7) !important;
+      }
+
       /* BNS lookup rows */
       .bns-lookup-row {
         border:1px solid rgba(100,131,198,.25);
@@ -332,6 +360,10 @@ SUPERADMIN_THEME_CSS = """
   .review-card-label, .section-header .icon, .section-header .title, .soft-caption { color:#d8b4fe !important; }
   .feedback-card-head { color:#e9d5ff !important; }
   .bns-lookup-row, .lawyer-card, .lawyer-title, .lawyer-why, .lawyer-kicker { border-color:rgba(168,85,247,.35) !important; color:#f3e8ff !important; }
+  .evidence-text mark { background:rgba(192,132,252,.36) !important; color:#fdf4ff !important;
+    box-shadow:inset 0 0 0 1px rgba(216,180,254,.5) !important; }
+  .term-pill { border-color:rgba(192,132,252,.5) !important;
+    background:rgba(147,51,234,.2) !important; color:#f3dcff !important; }
 </style>
 """
 
@@ -777,7 +809,91 @@ def render_what_if_lab() -> None:
         )
 
 
-def render_match(match: Match, rank: int) -> None:
+def highlight_terms(text: str, terms: tuple[str, ...]) -> str:
+    """Escape complaint text and wrap matched evidence terms in <mark>."""
+    if not text:
+        return ""
+    cleaned: list[str] = []
+    for term in terms:
+        value = term.split(":", 1)[1].strip() if term.lower().startswith("section title:") else term
+        value = value.strip()
+        if len(value) >= 3:
+            cleaned.append(value)
+    cleaned = sorted(set(cleaned), key=len, reverse=True)
+    if not cleaned:
+        return html.escape(text)
+    pattern = re.compile("|".join(re.escape(item) for item in cleaned), re.IGNORECASE)
+    parts: list[str] = []
+    last = 0
+    for found in pattern.finditer(text):
+        parts.append(html.escape(text[last:found.start()]))
+        parts.append(f"<mark>{html.escape(found.group(0))}</mark>")
+        last = found.end()
+    parts.append(html.escape(text[last:]))
+    return "".join(parts)
+
+
+def render_signal_breakdown(
+    match: Match, profile: ScoringProfile, input_text: str, rank: int
+) -> None:
+    """Show the four ranking signals, matched terms, and highlighted evidence."""
+    signals = (
+        ("⚖️", "Rule / Keyword Score", match.keyword_score, profile.rule_weight),
+        ("🧭", "Semantic Similarity", match.semantic_score, profile.semantic_weight),
+        ("🎓", "Learned Feedback Score", match.learned_score, profile.learned_weight),
+        ("🧠", "Stage-1 Classifier Signal", match.classifier_score, profile.classifier_weight),
+    )
+    weighted_total = sum(raw * weight for _, _, raw, weight in signals)
+    with st.expander(
+        "❓ Why this section? · live signal breakdown",
+        expanded=rank == 1,
+    ):
+        st.caption(
+            "These are the four signals that produced this ranking. A signal's "
+            "weighted points are its raw score multiplied by its production weight."
+        )
+        for icon, label, raw, weight in signals:
+            contribution = raw * weight
+            label_col, meta_col, points_col = st.columns([2.6, 1.3, 0.9])
+            label_col.markdown(f"{icon} **{label}**")
+            meta_col.caption(f"raw {raw:.3f} × weight {weight:.2f}")
+            points_col.markdown(f"**{contribution * 100:.1f} pts**")
+            st.progress(min(1.0, max(0.0, raw)))
+        st.markdown(
+            f"<div class='why-formula'>Weighted signals: {weighted_total * 100:.1f} pts → "
+            f"evidence strength {match.confidence}% (routing and phrase boosts applied, "
+            f"capped at 99%). Ranking signal only, not a legal probability.</div>",
+            unsafe_allow_html=True,
+        )
+        if match.matched_terms:
+            st.markdown("**Matched terms**")
+            st.markdown(
+                "<div class='term-row'>"
+                + "".join(
+                    f"<span class='term-pill'>{html.escape(term)}</span>"
+                    for term in match.matched_terms
+                )
+                + "</div>",
+                unsafe_allow_html=True,
+            )
+        if input_text.strip():
+            st.markdown("**Your complaint, with this section's matched terms highlighted**")
+            st.markdown(
+                f"<div class='evidence-text'>{highlight_terms(input_text, match.matched_terms)}</div>",
+                unsafe_allow_html=True,
+            )
+        else:
+            st.caption(
+                "Submit the complaint first to see its matched terms highlighted in the text."
+            )
+
+
+def render_match(
+    match: Match,
+    rank: int,
+    input_text: str = "",
+    profile: ScoringProfile | None = None,
+) -> None:
     heading = "Most likely match" if rank == 1 else f"Alternative {rank - 1}"
     with st.container(border=True):
         left, right = st.columns([4, 1])
@@ -789,8 +905,7 @@ def render_match(match: Match, rank: int) -> None:
         with right:
             st.metric("Evidence strength", f"{match.confidence}%")
             st.progress(match.confidence)
-        if match.matched_terms:
-            st.caption("Matched terms: " + ", ".join(match.matched_terms))
+        render_signal_breakdown(match, profile or ScoringProfile(), input_text, rank)
         info = get_bns_procedural_info(match.section)
         with st.expander("Plain-language BNS details"):
             st.markdown(
@@ -811,13 +926,23 @@ def render_candidate_comparison(results: list[Match]) -> None:
         return
     comparison = pd.DataFrame(
         {
-            "BNS section": [f"{item.section.number} — {item.section.title}" for item in results],
+            "BNS section": [f"{item.section.number} - {item.section.title}" for item in results],
             "Confidence": [item.confidence for item in results],
+            "Rule": [round(item.keyword_score, 3) for item in results],
+            "Semantic": [round(item.semantic_score, 3) for item in results],
+            "Learned": [round(item.learned_score, 3) for item in results],
+            "Classifier": [round(item.classifier_score, 3) for item in results],
         }
     )
     with st.expander("Compare possible sections"):
         _royal_bar_chart(comparison, "BNS section", "Confidence", "BNS candidate comparison")
         st.dataframe(comparison, hide_index=True, use_container_width=True)
+        st.caption(
+            "Rule, semantic, learned, and classifier are the four weighted signals; "
+            "confidence also includes routing and phrase boosts."
+        )
+
+
 
 
 def _royal_bar_chart(frame: pd.DataFrame, label_col: str, value_col: str, title: str) -> None:
@@ -2412,6 +2537,45 @@ SAMPLE_COMPLAINTS: tuple[dict[str, str], ...] = (
     },
 )
 
+#: Edge-case presets for a live viva demo. Each narrative was checked against
+#: the engine to exercise a different strength: multiple allegations, Hinglish
+#: typos, lawful self-defense, and an uncertain narrative.
+DEMO_PRESETS: tuple[dict[str, str], ...] = (
+    {
+        "label": "🎭 Multi-Allegation Scam",
+        "text": (
+            "A fake bank officer called me and took my OTP to transfer Rs 45,000 "
+            "through UPI. He also created a fake profile using my name and sent "
+            "abusive messages to my contacts. When I reported it, he threatened to "
+            "harm my family."
+        ),
+    },
+    {
+        "label": "🗣️ Hinglish + Typos",
+        "text": (
+            "Someone stole my laptp and phone from my room last night. Kal raat ko "
+            "koi chor ghar me ghus aaya tha. Lock tuta hua tha. Police complaint "
+            "karni hai."
+        ),
+    },
+    {
+        "label": "🛡️ Self-Defense (No Crime)",
+        "text": (
+            "Outside the metro station a man grabbed my arm and tried to pull my "
+            "bag away. I pushed him once to free myself and he stumbled and got a "
+            "small bruise. I did not chase him or hit him after that. I only wanted "
+            "to protect myself."
+        ),
+    },
+    {
+        "label": "❓ Vague / Uncertain",
+        "text": (
+            "Someone did something bad to me yesterday. I am very upset and do not "
+            "know what to do. Please help."
+        ),
+    },
+)
+
 
 # ---------------------------------------------------------------------------
 # Lawyer recommendations by complaint category
@@ -2518,23 +2682,44 @@ LAWYER_RECOMMENDATIONS: dict[str, dict[str, str]] = {
 }
 
 
-def render_sample_chips() -> None:
-    """Render clickable sample-complaint chips below the incident text box."""
-    st.markdown(
-        '<div class="workspace-label">Try a sample complaint</div>',
-        unsafe_allow_html=True,
-    )
+def _render_preset_buttons(
+    presets: tuple[dict[str, str], ...],
+    key_prefix: str,
+    label: str,
+    help_text: str,
+) -> None:
+    st.markdown(f'<div class="workspace-label">{label}</div>', unsafe_allow_html=True)
     cols = st.columns(4)
-    for index, sample in enumerate(SAMPLE_COMPLAINTS):
+    for index, preset in enumerate(presets):
         with cols[index % 4]:
             if st.button(
-                sample["label"],
-                key=f"sample_{index}",
+                preset["label"],
+                key=f"{key_prefix}_{index}",
                 use_container_width=True,
-                help="Click to load this example into the box above.",
+                help=help_text,
             ):
-                st.session_state["_sample_chosen"] = sample["text"]
+                st.session_state["_sample_chosen"] = preset["text"]
                 st.rerun()
+
+
+def render_sample_chips() -> None:
+    """Render clickable sample-complaint chips below the incident text box."""
+    _render_preset_buttons(
+        SAMPLE_COMPLAINTS,
+        "sample",
+        "Try a sample complaint",
+        "Click to load this example into the box above.",
+    )
+
+
+def render_demo_presets() -> None:
+    """One-click edge-case presets for a live viva demonstration."""
+    _render_preset_buttons(
+        DEMO_PRESETS,
+        "demo",
+        "Viva demo presets · edge cases",
+        "Loads a demo case: multi-allegation, Hinglish typos, self-defense, or uncertainty.",
+    )
 
 
 def render_bns_lookup() -> None:
@@ -2739,6 +2924,7 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             help="Avoid sharing Aadhaar numbers, bank account details, passwords, OTPs, addresses, or other sensitive identifiers.",
         )
         render_sample_chips()
+        render_demo_presets()
         st.caption(
             "Tip: Write the actions, property or money involved, threats/force, and any online account or message. Do not include passwords, OTPs, or full account numbers."
         )
@@ -2807,11 +2993,21 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             if results:
                 with st.expander("Show low-confidence possibilities"):
                     for index, result in enumerate(results, start=1):
-                        render_match(result, index)
+                        render_match(
+                            result,
+                            index,
+                            st.session_state.get("latest_input_text", ""),
+                            matcher.profile,
+                        )
         else:
             st.success("Judex found the following possible BNS match(es).")
             for index, result in enumerate(results, start=1):
-                render_match(result, index)
+                render_match(
+                    result,
+                    index,
+                    st.session_state.get("latest_input_text", ""),
+                    matcher.profile,
+                )
             render_candidate_comparison(results)
         render_contact_and_steps_guidance(top_classifier)
         latest_text = st.session_state.get("latest_input_text", "")
