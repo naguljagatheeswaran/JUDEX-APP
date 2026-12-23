@@ -25,8 +25,10 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 # is missing so the Control Room does not fail on a stale class.
 import judex.feedback as _judex_feedback_module
 
-if not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes") or not hasattr(
-    _judex_feedback_module.AdminAuthRepository, "set_note_pinned"
+if (
+    not hasattr(_judex_feedback_module.AdminAuthRepository, "list_notes")
+    or not hasattr(_judex_feedback_module.AdminAuthRepository, "set_note_pinned")
+    or not hasattr(_judex_feedback_module.FeedbackRepository, "add_approved_example")
 ):
     _judex_feedback_module = importlib.reload(_judex_feedback_module)
 
@@ -1852,6 +1854,213 @@ def render_admin_overview(repository: FeedbackRepository) -> None:
                 st.caption("No approved examples yet.")
 
 
+# ---------------------------------------------------------------------------
+# Superadmin-only Code & Example Studio
+# ---------------------------------------------------------------------------
+
+STUDIO_TEXT_SUFFIXES = frozenset({".py", ".md", ".txt", ".toml", ".cfg", ".ini", ".json", ".csv"})
+STUDIO_EXCLUDED_DIRS = frozenset({".git", "__pycache__", ".pytest_cache", ".venv", "venv", "data", "assets"})
+STUDIO_MAX_FILE_BYTES = 250_000
+
+
+def _studio_project_files() -> list[str]:
+    """List readable text source files inside the project (never secrets or datasets)."""
+    root = ROOT.resolve()
+    files: list[str] = []
+    for path in root.rglob("*"):
+        if not path.is_file() or path.suffix.lower() not in STUDIO_TEXT_SUFFIXES:
+            continue
+        if "secret" in path.name.lower():
+            continue
+        try:
+            relative = path.resolve().relative_to(root)
+            if any(
+                part in STUDIO_EXCLUDED_DIRS or part.startswith(".")
+                for part in relative.parts
+            ):
+                continue
+            if path.stat().st_size > STUDIO_MAX_FILE_BYTES:
+                continue
+        except (OSError, ValueError):
+            continue
+        files.append(relative.as_posix())
+    return sorted(files)
+
+
+def render_code_viewer() -> None:
+    """Read-only, line-numbered source viewer with Python syntax highlighting."""
+    files = _studio_project_files()
+    if not files:
+        st.info("No readable project source files were found.")
+        return
+    default = "judex/engine.py" if "judex/engine.py" in files else files[0]
+    selected = st.selectbox(
+        "Project file",
+        files,
+        index=files.index(default),
+        key="studio_code_file",
+        help="Read-only view of the deployed source. Nothing here can be edited.",
+    )
+    path = (ROOT / selected).resolve()
+    try:
+        path.relative_to(ROOT.resolve())
+    except ValueError:
+        st.error("Invalid project file path.")
+        return
+    try:
+        source = path.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        st.error(f"Could not read {selected}: {exc}")
+        return
+    st.caption(f"Read-only · {selected} · {len(source.splitlines())} lines")
+    st.code(
+        source,
+        language="python" if path.suffix.lower() == ".py" else None,
+        line_numbers=True,
+    )
+
+
+def render_example_studio(
+    repository: FeedbackRepository, auth: AdminAuthRepository, username: str
+) -> None:
+    """Persist a curated example directly as an approved training record."""
+    st.caption(
+        "Add a new training example as an approved record in the live feedback "
+        "store (SQLite locally, Neon PostgreSQL in deployment). Both the BNS "
+        "matcher and the stage-1 classifier pick it up immediately — no redeploy."
+    )
+    category_names = [item.name for item in CLASSIFIERS]
+    section_options = [f"{section.number} — {section.title}" for section in SECTIONS]
+    with st.form("studio_example_form", clear_on_submit=True):
+        text = st.text_area(
+            "Complaint text",
+            height=140,
+            key="studio_example_text",
+            placeholder="Describe the incident in plain language, with the key facts and evidence.",
+        )
+        category = st.selectbox(
+            "Complaint category",
+            category_names,
+            key="studio_example_category",
+        )
+        section_choice = st.selectbox(
+            "BNS section",
+            section_options,
+            key="studio_example_section",
+        )
+        submitted = st.form_submit_button(
+            "Add approved example",
+            type="primary",
+            use_container_width=True,
+            key="studio_example_submit",
+        )
+    if submitted:
+        clean_text = (text or "").strip()
+        if len(clean_text) < 12:
+            st.error("Please enter at least 12 characters of complaint text.")
+            return
+        section_number = int(section_choice.split(" — ", 1)[0])
+        try:
+            repository.add_approved_example(clean_text, section_number, category)
+        except Exception as exc:
+            st.error(f"Could not save the approved example: {exc}")
+            return
+        auth.audit(
+            username,
+            "studio_example_added",
+            f"section={section_number} category={category}",
+        )
+        st.success(
+            f"Saved approved example for BNS Section {section_number} ({category}). "
+            "The live engine now includes it."
+        )
+        st.rerun()
+    st.caption(
+        f"Approved training records: {repository.count_by_status('approved')} · "
+        f"curated starter examples: {len(load_curated_training())}"
+    )
+
+
+def render_live_test_runner(repository: FeedbackRepository) -> None:
+    """Inspect raw classifier probabilities and BNS score breakdown live."""
+    narrative = st.text_area(
+        "Test complaint narrative",
+        height=140,
+        key="studio_test_narrative",
+        placeholder="Paste any complaint narrative to inspect the live engine's internal signals.",
+    )
+    if not narrative.strip():
+        st.info("Enter a complaint narrative to see raw classifier probabilities and BNS scores.")
+        return
+    engine = build_engine(repository)
+    analysis = engine.analyse(narrative)
+
+    st.markdown("**Stage-1 classifier probabilities**")
+    prob_rows = [
+        {"Category": name, "Probability (%)": round(prob * 100, 2)}
+        for name, prob in sorted(
+            analysis.classifier_probabilities.items(),
+            key=lambda item: item[1],
+            reverse=True,
+        )
+        if prob > 0
+    ]
+    if prob_rows:
+        prob_df = pd.DataFrame(prob_rows)
+        st.dataframe(prob_df, hide_index=True, use_container_width=True)
+        st.bar_chart(prob_df.head(8).set_index("Category"), height=220)
+    else:
+        st.caption("No stage-1 category signal for this text.")
+
+    st.markdown("**Top BNS section matches & score breakdown**")
+    if not analysis.section_matches:
+        st.info("No BNS section was surfaced for this narrative.")
+        return
+    match_rows = [
+        {
+            "Section": match.section.number,
+            "Title": match.section.title,
+            "Confidence": match.confidence,
+            "Keyword": round(match.keyword_score, 3),
+            "Semantic": round(match.semantic_score, 3),
+            "Learned": round(match.learned_score, 3),
+            "Classifier": round(match.classifier_score, 3),
+            "Matched terms": ", ".join(match.matched_terms),
+        }
+        for match in analysis.section_matches[:10]
+    ]
+    st.dataframe(pd.DataFrame(match_rows), hide_index=True, use_container_width=True)
+    st.caption(
+        "Keyword, semantic, learned, and classifier values are internal routing "
+        "signals (evidence strength), not a legal conclusion."
+    )
+
+
+def render_code_and_example_studio(
+    repository: FeedbackRepository, auth: AdminAuthRepository, username: str
+) -> None:
+    """Superadmin-only source viewer, curated example form, and live test runner."""
+    st.markdown(
+        """
+        <div class='console-card'>
+          <h3>Code & Example Studio</h3>
+          <p>Read the deployed source, add approved training examples to the live
+          store, and inspect the engine's raw signals without leaving the Control Room.</p>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    studio_tabs = st.tabs(
+        ["Read-only code viewer", "Live example studio", "Live test runner"]
+    )
+    with studio_tabs[0]:
+        render_code_viewer()
+    with studio_tabs[1]:
+        render_example_studio(repository, auth, username)
+    with studio_tabs[2]:
+        render_live_test_runner(repository)
+
+
 def render_admin_workspace(
     repository: FeedbackRepository, auth: AdminAuthRepository, username: str, role: str
 ) -> None:
@@ -2326,6 +2535,10 @@ def render_admin_workspace(
 
             st.divider()
             render_what_if_lab()
+
+            if superuser and is_superadmin(username):
+                st.divider()
+                render_code_and_example_studio(repository, auth, username)
 
             st.divider()
             st.subheader("Data & audit exports")

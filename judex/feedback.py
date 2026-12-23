@@ -372,6 +372,41 @@ class FeedbackRepository:
             )
             return int(cursor.rowcount)
 
+    def add_approved_example(
+        self,
+        input_text: str,
+        selected_section: int,
+        selected_classifier: str,
+    ) -> None:
+        """Store a curated training example directly as an approved record.
+
+        Both the section and classifier training readers pick up this row, so
+        the live engine rebuilds on the next request without a redeploy.
+        """
+        text = (input_text or "").strip()
+        if len(text) < 12:
+            raise ValueError("Complaint text must be at least 12 characters")
+        try:
+            section = int(selected_section)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("BNS section must be a number") from exc
+        if section <= 0:
+            raise ValueError("BNS section must be a positive number")
+        classifier = (selected_classifier or "").strip()
+        if not classifier:
+            raise ValueError("Complaint category is required")
+        now = datetime.now(timezone.utc).isoformat()
+        with self._connect() as connection:
+            connection.execute(
+                """
+                INSERT INTO feedback
+                    (input_text, suggested_section, selected_section, suggested_classifier,
+                     selected_classifier, classifier_verdict, verdict, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'correct', 'correct', 'approved', ?)
+                """,
+                (text, section, section, classifier, classifier, now),
+            )
+
     def approved_training_examples(self) -> list[tuple[str, int]]:
         with self._connect() as connection:
             rows = connection.execute(
