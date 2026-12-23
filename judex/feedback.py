@@ -430,7 +430,7 @@ class AdminAuthRepository:
     SESSION_MINUTES = 30
     MAX_FAILED_ATTEMPTS = 5
     LOCKOUT_MINUTES = 15
-    MIN_PASSWORD_LENGTH = 8
+    MIN_PASSWORD_LENGTH = 1
     _PBKDF2_ITERATIONS = 600_000
     _VALID_ROLES = frozenset({"superadmin", "admin", "reviewer"})
     _USERNAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{1,31}$")
@@ -802,7 +802,7 @@ class AdminAuthRepository:
     def validate_password(cls, password: str) -> str | None:
         """Return an error message if password does not meet minimum strength."""
         if len(password) < cls.MIN_PASSWORD_LENGTH:
-            return f"Password must be at least {cls.MIN_PASSWORD_LENGTH} characters."
+            return "Password cannot be empty."
         return None
 
     def create_user(

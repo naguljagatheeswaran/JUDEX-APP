@@ -7,6 +7,7 @@ import csv
 import datetime as _dt
 import hashlib
 import importlib
+import inspect
 import os
 import subprocess
 import sys
@@ -27,6 +28,18 @@ import judex.feedback as _judex_feedback_module
 
 if not hasattr(_judex_feedback_module.FeedbackRepository, "add_approved_example"):
     _judex_feedback_module = importlib.reload(_judex_feedback_module)
+
+# Hot-reload can also leave an older matcher/engine in memory after a deploy,
+# which fails when train_engine passes the new curated_signature argument.
+import judex.matcher as _judex_matcher_module
+
+if "curated_signature" not in inspect.signature(
+    _judex_matcher_module.BNSMatcher.__init__
+).parameters:
+    _judex_matcher_module = importlib.reload(_judex_matcher_module)
+    import judex.engine as _judex_engine_module
+
+    _judex_engine_module = importlib.reload(_judex_engine_module)
 
 from judex.bns_details import get_bns_procedural_info
 from judex.catalogue import OFFICIAL_BNS_URL, SECTION_BY_NUMBER, SECTIONS
@@ -1181,7 +1194,7 @@ def open_admin_login_dialog() -> None:
         with st.form("first_admin_setup"):
             username = st.text_input("Admin username", placeholder="e.g. admin")
             password = st.text_input(
-                "Password", type="password", help="At least 8 characters."
+                "Password", type="password"
             )
             confirm = st.text_input("Confirm password", type="password")
             submitted = st.form_submit_button(
@@ -1849,7 +1862,7 @@ def render_admin_workspace(
             with st.form("change_own_password_form", clear_on_submit=True):
                 current_pw = st.text_input("Current password", type="password")
                 new_pw = st.text_input(
-                    "New password", type="password", help="At least 8 characters."
+                    "New password", type="password"
                 )
                 confirm_pw = st.text_input("Confirm new password", type="password")
                 pw_submit = st.form_submit_button("Update password", use_container_width=True)
@@ -1873,7 +1886,7 @@ def render_admin_workspace(
                     new_user = st.text_input("New username", placeholder="e.g. reviewer1")
                     new_role = st.selectbox("Role", allowed_roles)
                     temp_pw = st.text_input(
-                        "Initial password", type="password", help="At least 8 characters."
+                        "Initial password", type="password"
                     )
                     create_submit = st.form_submit_button("Create account", use_container_width=True)
                 if create_submit:

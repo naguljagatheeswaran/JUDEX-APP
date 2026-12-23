@@ -32,7 +32,7 @@ def test_create_user_validation_and_roles(tmp_path: Path) -> None:
     auth.bootstrap_admin("leadadmin", "leadpass123")
 
     assert not auth.create_user("a", "validpass123", role="reviewer", actor="leadadmin")[0]
-    assert not auth.create_user("reviewer1", "short", role="reviewer", actor="leadadmin")[0]
+    assert not auth.create_user("reviewer1", "", role="reviewer", actor="leadadmin")[0]
     assert not auth.create_user("reviewer1", "validpass123", role="superuser", actor="leadadmin")[0]
 
     ok, _ = auth.create_user("reviewer1", "validpass123", role="reviewer", actor="leadadmin")
@@ -82,7 +82,7 @@ def test_change_own_password(tmp_path: Path) -> None:
     ok_bad, _ = auth.change_own_password("admin0", "wrongcurrent", "newpassword1")
     assert not ok_bad
 
-    ok_short, _ = auth.change_own_password("admin0", "oldpassword1", "123")
+    ok_short, _ = auth.change_own_password("admin0", "oldpassword1", "")
     assert not ok_short
 
     ok_good, _ = auth.change_own_password("admin0", "oldpassword1", "newpassword1")
