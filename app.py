@@ -26,16 +26,18 @@ from streamlit.runtime.scriptrunner import get_script_run_ctx
 # is missing so the Control Room does not fail on a stale class.
 import judex.feedback as _judex_feedback_module
 
-if not hasattr(_judex_feedback_module.FeedbackRepository, "add_approved_example"):
+if (
+    not hasattr(_judex_feedback_module.FeedbackRepository, "add_approved_example")
+    or not hasattr(_judex_feedback_module.AdminAuthRepository, "add_custom_rule")
+):
     _judex_feedback_module = importlib.reload(_judex_feedback_module)
 
 # Hot-reload can also leave an older matcher/engine in memory after a deploy,
-# which fails when train_engine passes the new curated_signature argument.
+# which fails when train_engine passes the newer constructor arguments.
 import judex.matcher as _judex_matcher_module
 
-if "curated_signature" not in inspect.signature(
-    _judex_matcher_module.BNSMatcher.__init__
-).parameters:
+_matcher_params = inspect.signature(_judex_matcher_module.BNSMatcher.__init__).parameters
+if "curated_signature" not in _matcher_params or "extra_rules" not in _matcher_params:
     _judex_matcher_module = importlib.reload(_judex_matcher_module)
     import judex.engine as _judex_engine_module
 
@@ -56,6 +58,7 @@ from judex.feedback import (
 )
 from judex.matcher import BNSMatcher, Match, ScoringProfile
 from judex.safety import build_complaint_draft, detect_safety_helplines, redact_pii
+from judex.scenario_rules import RULES
 
 if get_script_run_ctx() is None and __name__ == "__main__":
     print("Launching Streamlit app...")
@@ -334,11 +337,27 @@ def curated_data_signature() -> str:
     return digest.hexdigest()
 
 
+@st.cache_data(show_spinner=False, ttl=30)
+def load_custom_rules_map() -> dict[int, tuple[tuple[str, float], ...]]:
+    """Active admin-authored fact-pattern rules, refreshed shortly after edits."""
+    try:
+        rows = get_auth_repository().list_custom_rules(enabled_only=True)
+    except Exception:
+        return {}
+    grouped: dict[int, list[tuple[str, float]]] = {}
+    for row in rows:
+        grouped.setdefault(int(row["section_number"]), []).append(
+            (str(row["phrase"]), float(row["weight"]))
+        )
+    return {number: tuple(items) for number, items in grouped.items()}
+
+
 @st.cache_resource(show_spinner=False)
 def train_engine(
     approved_section_examples: tuple[tuple[str, int], ...],
     approved_classifier_examples: tuple[tuple[str, str], ...],
     curated_version: str,
+    custom_rules: dict[int, tuple[tuple[str, float], ...]],
 ) -> JudexEngine:
     """Cache the learner and rebuild it only when reviewed training data changes.
 
@@ -351,6 +370,7 @@ def train_engine(
             approved_examples=approved_section_examples,
             curated_examples=load_curated_training(),
             curated_signature=curated_version,
+            extra_rules=custom_rules,
         ),
         approved_classifier_examples=approved_classifier_examples,
     )
@@ -378,6 +398,7 @@ def build_engine(repository: FeedbackRepository) -> JudexEngine:
         tuple(repository.approved_training_examples()),
         tuple(repository.approved_classifier_examples()),
         curated_data_signature(),
+        load_custom_rules_map(),
     )
 
 
@@ -1623,22 +1644,120 @@ def render_live_test_runner(repository: FeedbackRepository) -> None:
     )
 
 
+def render_custom_rules_editor(auth: AdminAuthRepository, username: str) -> None:
+    """Admin0-only editor for deterministic BNS fact-pattern rules."""
+    rules = auth.list_custom_rules()
+    active_count = sum(1 for row in rules if row["enabled"])
+    builtin_count = sum(len(pairs) for pairs in RULES.values())
+    st.caption(
+        f"{len(rules)} custom rule(s) ({active_count} active) · {builtin_count} built-in "
+        "fact-pattern rules. Changes persist in the live store, are audit-logged, and "
+        "rebuild the engine immediately without a redeploy."
+    )
+    st.caption(
+        "Phrases are matched as plain text with word boundaries and feed the rule/keyword "
+        "signal (weight 1–12). The confidence floor and runner-up gap still apply; use the "
+        "Live test runner to verify the effect."
+    )
+    section_options = [f"{section.number} — {section.title}" for section in SECTIONS]
+    with st.form("custom_rule_form", clear_on_submit=True):
+        choice = st.selectbox("BNS section", section_options, key="custom_rule_section")
+        phrase = st.text_input(
+            "Fact phrase",
+            placeholder="e.g. demanded ransom through a forged police notice",
+            key="custom_rule_phrase",
+            max_chars=120,
+        )
+        weight = st.slider("Rule weight", 1.0, 12.0, 7.0, 0.5, key="custom_rule_weight")
+        submitted = st.form_submit_button(
+            "Add custom rule",
+            type="primary",
+            use_container_width=True,
+            key="custom_rule_submit",
+        )
+    if submitted:
+        section_number = int(choice.split(" — ", 1)[0])
+        ok, msg = auth.add_custom_rule(section_number, phrase, weight, actor=username)
+        if ok:
+            load_custom_rules_map.clear()
+            st.success(msg)
+            st.rerun()
+        else:
+            st.error(msg)
+
+    st.markdown("**Active & saved custom rules**")
+    if not rules:
+        st.info("No custom rules yet. Baseline catalogue rules are in effect.")
+        return
+    for row in rules:
+        rule_id = int(row["id"])
+        enabled = bool(row["enabled"])
+        cols = st.columns([3.2, 0.8, 0.8])
+        cols[0].caption(
+            f"Section {row['section_number']} · “{row['phrase']}” · "
+            f"weight {float(row['weight']):g} (by {row['created_by']})"
+        )
+        toggle_label = "Disable" if enabled else "Enable"
+        if cols[1].button(
+            toggle_label, key=f"custom_rule_toggle_{rule_id}", use_container_width=True
+        ):
+            ok, msg = auth.set_custom_rule_enabled(rule_id, not enabled, actor=username)
+            if ok:
+                load_custom_rules_map.clear()
+                st.rerun()
+            else:
+                st.error(msg)
+        if cols[2].button(
+            "Delete", key=f"custom_rule_delete_{rule_id}", use_container_width=True
+        ):
+            ok, msg = auth.delete_custom_rule(rule_id, actor=username)
+            if ok:
+                load_custom_rules_map.clear()
+                st.success(msg)
+                st.rerun()
+            else:
+                st.error(msg)
+    st.divider()
+    confirm = st.checkbox(
+        "I understand this removes all custom rules and restores baseline rules",
+        key="custom_rules_clear_confirm",
+    )
+    if st.button(
+        "Reset to baseline rules",
+        key="custom_rules_clear",
+        disabled=not confirm,
+        use_container_width=True,
+    ):
+        ok, msg = auth.clear_custom_rules(actor=username)
+        if ok:
+            load_custom_rules_map.clear()
+            st.success(msg)
+            st.rerun()
+        else:
+            st.error(msg)
+
+
 def render_code_and_example_studio(
     repository: FeedbackRepository, auth: AdminAuthRepository, username: str
 ) -> None:
-    """Superadmin-only source viewer, curated example form, and live test runner."""
+    """Superadmin-only source viewer, example studio, test runner, and rule editor."""
     st.markdown(
         """
         <div class='console-card'>
           <h3>Code & Example Studio</h3>
-          <p>Read the deployed source, add approved training examples to the live
-          store, and inspect the engine's raw signals without leaving the Control Room.</p>
+          <p>Read the deployed source, add approved training examples, edit live fact-pattern
+          rules, and inspect the engine's raw signals without leaving the Control Room.</p>
         </div>
         """,
         unsafe_allow_html=True,
     )
     studio_tabs = st.tabs(
-        ["Read-only code viewer", "Live example studio", "Live test runner"]
+        [
+            "Read-only code viewer",
+            "Live example studio",
+            "Live test runner",
+            "Custom rules editor",
+        ]
     )
     with studio_tabs[0]:
         render_code_viewer()
@@ -1646,6 +1765,8 @@ def render_code_and_example_studio(
         render_example_studio(repository, auth, username)
     with studio_tabs[2]:
         render_live_test_runner(repository)
+    with studio_tabs[3]:
+        render_custom_rules_editor(auth, username)
 
 
 def render_admin_workspace(

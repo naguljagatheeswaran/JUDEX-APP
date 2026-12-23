@@ -504,11 +504,24 @@ class AdminAuthRepository:
                     best_streak INTEGER NOT NULL DEFAULT 0,
                     updated_at TEXT NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS admin_custom_rules (
+                    id {pk},
+                    section_number INTEGER NOT NULL,
+                    phrase TEXT NOT NULL,
+                    weight REAL NOT NULL,
+                    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+                    created_by TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
                 """
             )
             connection.execute(
                 """CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_note_reaction_unique
                    ON admin_note_reactions (note_id, username, emoji)"""
+            )
+            connection.execute(
+                """CREATE UNIQUE INDEX IF NOT EXISTS idx_admin_custom_rule_unique
+                   ON admin_custom_rules (section_number, phrase)"""
             )
             if self._is_postgres:
                 # Existing deployments may predate the evidence-board pin.
@@ -1008,6 +1021,108 @@ class AdminAuthRepository:
                    FROM admin_notes ORDER BY id DESC LIMIT ?""",
                 (max(1, int(limit)),),
             ).fetchall()
+
+    def add_custom_rule(
+        self,
+        section_number: int,
+        phrase: str,
+        weight: float,
+        actor: str | None,
+    ) -> tuple[bool, str]:
+        """Add one deterministic fact-pattern rule (highest authority only)."""
+        if not self.is_superadmin_actor(actor):
+            return False, "Only the highest-authority administrator can edit custom rules."
+        normalized_actor = _normalise_username(actor)
+        clean_phrase = (phrase or "").strip().lower()
+        if len(clean_phrase) < 3 or len(clean_phrase) > 120:
+            return False, "Rule phrase must be 3-120 characters."
+        try:
+            section = int(section_number)
+            rule_weight = float(weight)
+        except (TypeError, ValueError):
+            return False, "Invalid section or weight."
+        if section <= 0 or not (1.0 <= rule_weight <= 12.0):
+            return False, "Section must be positive and weight between 1 and 12."
+        try:
+            with self._connect() as connection:
+                connection.execute(
+                    """INSERT INTO admin_custom_rules
+                       (section_number, phrase, weight, enabled, created_by, created_at)
+                       VALUES (?, ?, ?, 1, ?, ?)""",
+                    (
+                        section,
+                        clean_phrase,
+                        rule_weight,
+                        normalized_actor,
+                        self._now().isoformat(),
+                    ),
+                )
+        except Exception as exc:
+            return False, f"Could not add rule (it may already exist): {exc}"
+        self.audit(
+            normalized_actor,
+            "custom_rule_added",
+            f"section={section} phrase={clean_phrase!r} weight={rule_weight:g}",
+        )
+        return True, f"Rule added for Section {section}: “{clean_phrase}” (weight {rule_weight:g})."
+
+    def list_custom_rules(self, enabled_only: bool = False) -> list[Any]:
+        """Return custom rules ordered by section and creation order."""
+        sql = (
+            "SELECT id, section_number, phrase, weight, enabled, created_by, created_at "
+            "FROM admin_custom_rules"
+        )
+        if enabled_only:
+            sql += " WHERE enabled = 1"
+        sql += " ORDER BY section_number, id"
+        with self._connect() as connection:
+            return connection.execute(sql).fetchall()
+
+    def set_custom_rule_enabled(
+        self, rule_id: int, enabled: bool, actor: str | None
+    ) -> tuple[bool, str]:
+        """Enable or disable one custom rule (highest authority only)."""
+        if not self.is_superadmin_actor(actor):
+            return False, "Only the highest-authority administrator can edit custom rules."
+        normalized_actor = _normalise_username(actor)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "UPDATE admin_custom_rules SET enabled = ? WHERE id = ?",
+                (1 if enabled else 0, int(rule_id)),
+            )
+            if cursor.rowcount == 0:
+                return False, "Rule not found."
+        self.audit(
+            normalized_actor,
+            "custom_rule_toggled",
+            f"rule_id={rule_id} enabled={int(bool(enabled))}",
+        )
+        return True, "Rule enabled." if enabled else "Rule disabled."
+
+    def delete_custom_rule(self, rule_id: int, actor: str | None) -> tuple[bool, str]:
+        """Delete one custom rule (highest authority only)."""
+        if not self.is_superadmin_actor(actor):
+            return False, "Only the highest-authority administrator can edit custom rules."
+        normalized_actor = _normalise_username(actor)
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM admin_custom_rules WHERE id = ?", (int(rule_id),)
+            )
+            if cursor.rowcount == 0:
+                return False, "Rule not found."
+        self.audit(normalized_actor, "custom_rule_deleted", f"rule_id={rule_id}")
+        return True, "Rule deleted."
+
+    def clear_custom_rules(self, actor: str | None) -> tuple[bool, str]:
+        """Remove every custom rule and restore the baseline catalogue rules."""
+        if not self.is_superadmin_actor(actor):
+            return False, "Only the highest-authority administrator can edit custom rules."
+        normalized_actor = _normalise_username(actor)
+        with self._connect() as connection:
+            cursor = connection.execute("DELETE FROM admin_custom_rules")
+            removed = int(cursor.rowcount)
+        self.audit(normalized_actor, "custom_rules_cleared", f"count={removed}")
+        return True, f"Removed {removed} custom rule(s); baseline rules restored."
 
     def delete_note(self, note_id: int, actor: str, is_super: bool | None = None) -> tuple[bool, str]:
         """Delete a shared note if the actor is its author or a superadmin.

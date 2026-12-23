@@ -70,6 +70,14 @@ _RULE_TABLES_CACHE: tuple[
     dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
     dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
 ] | None = None
+_EXTRA_RULE_TABLES_CACHE: dict[
+    tuple,
+    tuple[
+        dict[int, re.Pattern[str] | None],
+        dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
+        dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
+    ],
+] = {}
 
 
 def _curated_examples_signature(curated_examples: Iterable[tuple[str, int]]) -> str:
@@ -79,8 +87,23 @@ def _curated_examples_signature(curated_examples: Iterable[tuple[str, int]]) -> 
     return digest.hexdigest()
 
 
+def _compile_rule_pairs(
+    pairs: Iterable[tuple[str, float]],
+) -> tuple[tuple[re.Pattern[str], float, str], ...]:
+    """Compile plain-text phrase/weight pairs into safe word-boundary patterns."""
+    return tuple(
+        (
+            re.compile(r"(?<!\w)" + re.escape(normalise(phrase)) + r"(?!\w)"),
+            float(weight),
+            phrase,
+        )
+        for phrase, weight in pairs
+    )
+
+
 def _build_rule_tables(
     sections: tuple[BNSSection, ...],
+    extra_rules: Mapping[int, Iterable[tuple[str, float]]] | None = None,
 ) -> tuple[
     dict[int, re.Pattern[str] | None],
     dict[int, tuple[tuple[re.Pattern[str], float, str], ...]],
@@ -89,45 +112,69 @@ def _build_rule_tables(
     """Compile rule/keyword regexes once per process, not per matcher instance.
 
     Rebuilding ~7,000 regexes on every rank() call overflows Python's regex
-    cache and dominates inference latency.
+    cache and dominates inference latency. Custom rules reuse the compiled
+    baseline tables and are cached by their own content signature.
     """
     global _RULE_TABLES_CACHE
     section_key = tuple(section.number for section in sections)
     if _RULE_TABLES_CACHE is not None and _RULE_TABLES_CACHE[0] == section_key:
-        return _RULE_TABLES_CACHE[1:]
+        titles, base_rules, keywords = _RULE_TABLES_CACHE[1:]
+    else:
+        titles = {}
+        base_rules = {}
+        keywords = {}
+        for section in sections:
+            title = normalise(section.title)
+            titles[section.number] = (
+                re.compile(r"(?<!\w)" + re.escape(title) + r"(?!\w)") if title else None
+            )
+            base_rules[section.number] = _compile_rule_pairs(
+                RULES.get(section.number, ())
+            )
+            keywords[section.number] = tuple(
+                (
+                    re.compile(r"(?<!\w)" + re.escape(clean) + r"(?!\w)"),
+                    min(float(weight), 3.0) * (1.2 if len(clean.split()) > 1 else 0.65),
+                    term,
+                )
+                for term, weight in section.keywords.items()
+                for clean in (normalise(term),)
+                if clean and not (
+                    len(clean.split()) == 1
+                    and (len(clean) <= 3 or clean in _GENERIC_KEYWORDS)
+                )
+            )
+        if section_key == tuple(section.number for section in SECTIONS):
+            _RULE_TABLES_CACHE = (section_key, titles, base_rules, keywords)
 
-    titles: dict[int, re.Pattern[str] | None] = {}
-    rules: dict[int, tuple[tuple[re.Pattern[str], float, str], ...]] = {}
-    keywords: dict[int, tuple[tuple[re.Pattern[str], float, str], ...]] = {}
-    for section in sections:
-        title = normalise(section.title)
-        titles[section.number] = (
-            re.compile(r"(?<!\w)" + re.escape(title) + r"(?!\w)") if title else None
-        )
-        rules[section.number] = tuple(
-            (
-                re.compile(r"(?<!\w)" + re.escape(normalise(phrase)) + r"(?!\w)"),
-                float(weight),
-                phrase,
+    if not extra_rules:
+        return titles, base_rules, keywords
+
+    extra_key = (
+        section_key,
+        tuple(
+            sorted(
+                (
+                    int(number),
+                    tuple((str(phrase), float(weight)) for phrase, weight in pairs),
+                )
+                for number, pairs in extra_rules.items()
             )
-            for phrase, weight in RULES.get(section.number, ())
-        )
-        keywords[section.number] = tuple(
-            (
-                re.compile(r"(?<!\w)" + re.escape(clean) + r"(?!\w)"),
-                min(float(weight), 3.0) * (1.2 if len(clean.split()) > 1 else 0.65),
-                term,
-            )
-            for term, weight in section.keywords.items()
-            for clean in (normalise(term),)
-            if clean and not (
-                len(clean.split()) == 1
-                and (len(clean) <= 3 or clean in _GENERIC_KEYWORDS)
-            )
-        )
-    if section_key == tuple(section.number for section in SECTIONS):
-        _RULE_TABLES_CACHE = (section_key, titles, rules, keywords)
-    return titles, rules, keywords
+        ),
+    )
+    cached = _EXTRA_RULE_TABLES_CACHE.get(extra_key)
+    if cached is not None:
+        return cached
+
+    merged_rules = dict(base_rules)
+    for number, pairs in extra_rules.items():
+        section_number = int(number)
+        merged_rules[section_number] = base_rules.get(section_number, ()) + _compile_rule_pairs(pairs)
+    result = (titles, merged_rules, keywords)
+    if len(_EXTRA_RULE_TABLES_CACHE) >= 8:
+        _EXTRA_RULE_TABLES_CACHE.clear()
+    _EXTRA_RULE_TABLES_CACHE[extra_key] = result
+    return result
 
 
 def _load_curated_centroids(
@@ -164,10 +211,15 @@ class BNSMatcher:
         curated_examples: Iterable[tuple[str, int]] = (),
         profile: ScoringProfile | None = None,
         curated_signature: str | None = None,
+        extra_rules: Mapping[int, Iterable[tuple[str, float]]] | None = None,
     ) -> None:
         self.sections = tuple(sections)
         self.profile = profile or ScoringProfile()
         self._by_number = {section.number: section for section in self.sections}
+        self.extra_rules: dict[int, tuple[tuple[str, float], ...]] = {
+            int(number): tuple((str(phrase), float(weight)) for phrase, weight in pairs)
+            for number, pairs in (extra_rules or {}).items()
+        }
         raw_curated = [
             (text, int(label))
             for text, label in curated_examples
@@ -204,7 +256,7 @@ class BNSMatcher:
             self._title_patterns,
             self._compiled_rules,
             self._compiled_keywords,
-        ) = _build_rule_tables(self.sections)
+        ) = _build_rule_tables(self.sections, self.extra_rules)
 
         # Try the precomputed curated centroids before normalising/vectorising
         # tens of thousands of bundled complaint rows.
