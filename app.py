@@ -157,6 +157,10 @@ st.markdown(
 
       .stButton > button, [data-testid="stPopover"] > button { background:linear-gradient(110deg,#143d93,#245fca); border:1px solid rgba(154,186,247,.20); border-radius:12px; box-shadow:0 10px 25px rgba(17,51,122,.32); color:white; font-weight:700; min-height:2.75rem; transition:all .18s ease; }
       .stButton > button:hover, [data-testid="stPopover"] > button:hover { background:linear-gradient(110deg,#173e94,#2d6bd7); transform:translateY(-1px); border-color:rgba(241,216,141,.65); color:white; }
+      [data-testid="stFormSubmitButton"] > button, [data-testid="stBaseButton-primaryFormSubmit"], [data-testid="stPopover"] button { background:linear-gradient(110deg,#143d93,#245fca) !important; border:1px solid rgba(154,186,247,.20) !important; border-radius:12px; color:white !important; font-weight:700; }
+      [data-testid="stFormSubmitButton"] > button:hover, [data-testid="stBaseButton-primaryFormSubmit"]:hover, [data-testid="stPopover"] button:hover { background:linear-gradient(110deg,#173e94,#2d6bd7) !important; border-color:rgba(241,216,141,.65) !important; }
+      [data-baseweb="tab-highlight"] { background:#f1cf72 !important; }
+      [data-testid="stSlider"] [role="slider"] { background:#245fca !important; }
       .stButton > button:focus-visible, .stTextArea textarea:focus-visible, [data-baseweb="select"]:focus-within { outline:3px solid #ffe18a !important; outline-offset:3px; }
 
       [data-testid="stTabs"] [role="tablist"] { gap:.45rem; border-bottom:1px solid rgba(121,149,203,.2); padding-bottom:.35rem; }
@@ -238,6 +242,98 @@ st.markdown(
     """.replace("__BG__", JUDEX_BG),
     unsafe_allow_html=True,
 )
+
+# Distinct purple / obsidian theme injected only while admin0 is in the
+# Control Room. Public analyser and other admin roles keep the royal blue look.
+SUPERADMIN_THEME_CSS = """
+<style>
+  :root { --gold:#c084fc; --gold2:#e9d5ff; --blue:#a855f7; --text:#f5edff; --muted:#c4b5fd; }
+  [data-testid="stAppViewContainer"]::before {
+    background:
+      radial-gradient(circle at 14% 10%, rgba(147,51,234,.28), transparent 34%),
+      radial-gradient(circle at 86% 16%, rgba(88,28,135,.24), transparent 32%),
+      radial-gradient(circle at 50% 92%, rgba(76,29,149,.16), transparent 46%),
+      linear-gradient(180deg, #0b0514 0%, #07030e 55%, #040208 100%) !important;
+  }
+  h1,h2,h3,h4,p,label,span { color:#f3e8ff; }
+  .judex-mark { background:radial-gradient(circle at 30% 25%, rgba(109,40,217,.78), rgba(12,5,24,.95)) !important;
+    box-shadow:0 8px 28px rgba(60,12,110,.6), 0 0 22px rgba(192,132,252,.28) !important; }
+  .judex-name { color:#f5e8ff !important; }
+  .judex-tagline { color:#c9a9f5 !important; }
+  .judex-divider-line { background:linear-gradient(90deg, rgba(192,132,252,.8), rgba(192,132,252,.25)) !important; }
+  .judex-divider-line.right { background:linear-gradient(90deg, rgba(192,132,252,.25), rgba(192,132,252,.8)) !important; }
+  .judex-diamond { background:#c084fc !important; }
+
+  .admin-portal, .superadmin-portal {
+    border:1px solid rgba(168,85,247,.48) !important;
+    background:linear-gradient(135deg, rgba(59,20,104,.78), rgba(10,4,20,.95)) !important;
+    box-shadow:0 22px 55px rgba(0,0,0,.45), inset 0 1px rgba(216,180,254,.08) !important;
+  }
+  .admin-portal::after { background:radial-gradient(circle, rgba(192,132,252,.28), transparent 68%) !important; }
+  .admin-kicker { color:#d8b4fe !important; }
+  .admin-title { color:#faf0ff !important; text-shadow:0 0 26px rgba(168,85,247,.35); }
+  .admin-copy { color:#d9c8f2 !important; }
+  .role-pill { border-color:rgba(192,132,252,.55) !important; background:rgba(147,51,234,.22) !important; color:#f3dcff !important; }
+  .session-pill { border-color:rgba(168,85,247,.32) !important; background:rgba(46,16,82,.55) !important; color:#d8b4fe !important; }
+  .authority-pill { border-color:rgba(216,180,254,.65) !important;
+    background:linear-gradient(110deg,rgba(109,40,217,.65),rgba(59,7,100,.65)) !important; color:#f5e8ff !important; }
+  .console-card { border:1px solid rgba(192,132,252,.42) !important;
+    background:linear-gradient(135deg,rgba(74,29,128,.62),rgba(9,4,20,.94)) !important; }
+  .console-card h3 { color:#ead4ff !important; }
+  .console-card p { color:#d6c6ee !important; }
+
+  [data-testid="stVerticalBlockBorderWrapper"] {
+    background:linear-gradient(145deg,rgba(24,11,42,.82),rgba(7,3,15,.92)) !important;
+    border:1px solid rgba(168,85,247,.28) !important;
+  }
+  [data-testid="stTextArea"] label, [data-testid="stTextInput"] label { color:#e9d5ff !important; }
+  .stTextArea textarea, .stTextInput input { background:rgba(10,5,20,.94) !important;
+    border:1px solid #7e22ce !important; color:#f7efff !important; }
+  .stTextArea textarea::placeholder, .stTextInput input::placeholder { color:#9b82c4 !important; }
+  .stTextArea textarea:focus, .stTextInput input:focus { border-color:#c084fc !important;
+    box-shadow:0 0 0 3px rgba(168,85,247,.22), 0 8px 24px rgba(0,0,0,.3) !important; }
+  [data-baseweb="select"] > div { background-color:#160b29 !important; border-color:rgba(168,85,247,.45) !important; color:#f3e8ff !important; }
+
+  .stButton > button, [data-testid="stPopover"] > button {
+    background:linear-gradient(110deg,#5b21b6,#9333ea) !important;
+    border:1px solid rgba(216,180,254,.32) !important;
+    box-shadow:0 10px 26px rgba(88,28,135,.42) !important; color:#fff !important; }
+  .stButton > button:hover, [data-testid="stPopover"] > button:hover {
+    background:linear-gradient(110deg,#6d28d9,#a855f7) !important;
+    border-color:rgba(233,213,255,.75) !important; color:#fff !important; }
+  [data-testid="stFormSubmitButton"] > button, [data-testid="stBaseButton-primaryFormSubmit"],
+  [data-testid="stPopover"] button { background:linear-gradient(110deg,#5b21b6,#9333ea) !important;
+    border:1px solid rgba(216,180,254,.32) !important; border-radius:12px; color:#fff !important; }
+  [data-testid="stFormSubmitButton"] > button:hover, [data-testid="stBaseButton-primaryFormSubmit"]:hover,
+  [data-testid="stPopover"] button:hover { background:linear-gradient(110deg,#6d28d9,#a855f7) !important;
+    border-color:rgba(233,213,255,.75) !important; }
+  [data-baseweb="tab-highlight"] { background:#c084fc !important; }
+  [data-testid="stSlider"] [role="slider"] { background:#9333ea !important; }
+  .stButton > button:focus-visible, .stTextArea textarea:focus-visible,
+  [data-baseweb="select"]:focus-within { outline:3px solid #d8b4fe !important; }
+
+  [data-testid="stTabs"] [role="tablist"] { border-bottom:1px solid rgba(168,85,247,.28) !important; }
+  [data-testid="stTabs"] [role="tab"] { color:#c9b4e8 !important; }
+  [data-testid="stTabs"] [aria-selected="true"] {
+    background:rgba(147,51,234,.3) !important; color:#faf0ff !important;
+    border:1px solid rgba(192,132,252,.55) !important; }
+  [data-testid="stDialog"] [role="dialog"] { background:linear-gradient(155deg,#180b2b,#080312) !important;
+    border:1px solid rgba(192,132,252,.42) !important; color:#f5edff !important; }
+  [data-testid="stExpander"] { border:1px solid rgba(168,85,247,.3) !important; background:rgba(18,8,32,.68) !important; }
+  [data-testid="stMetric"] { background:linear-gradient(145deg,rgba(88,28,135,.28),rgba(12,5,24,.68)) !important;
+    border:1px solid rgba(168,85,247,.32) !important; }
+  [data-testid="stMetricLabel"] { color:#c4b5fd !important; }
+  [data-testid="stMetricValue"] { color:#e9d5ff !important; }
+  [data-testid="stAlert"] { border-radius:12px; }
+  hr { border-color:rgba(168,85,247,.24) !important; }
+  pre, code, [data-testid="stCode"] { background:#0b0514 !important; color:#e9d5ff !important;
+    border:1px solid rgba(168,85,247,.28) !important; border-radius:12px !important; }
+  [data-testid="stDataFrame"] { border:1px solid rgba(168,85,247,.25) !important; border-radius:12px !important; }
+  .review-card-label, .section-header .icon, .section-header .title, .soft-caption { color:#d8b4fe !important; }
+  .feedback-card-head { color:#e9d5ff !important; }
+  .bns-lookup-row, .lawyer-card, .lawyer-title, .lawyer-why, .lawyer-kicker { border-color:rgba(168,85,247,.35) !important; color:#f3e8ff !important; }
+</style>
+"""
 
 
 def _database_target() -> str | Path:
@@ -1778,12 +1874,14 @@ def render_admin_workspace(
     named = admin_display_name(username)
     superuser = is_superadmin(username, role)
     authority = " · Highest authority" if superuser else ""
+    if superuser:
+        st.markdown(SUPERADMIN_THEME_CSS, unsafe_allow_html=True)
 
     st.markdown(
         f"""
-        <div class='admin-portal'>
-          <div class='admin-kicker'>Protected workspace</div>
-          <div class='admin-title'>Judex Control Room</div>
+        <div class='admin-portal{' superadmin-portal' if superuser else ''}'>
+          <div class='admin-kicker'>{'Supreme authority console' if superuser else 'Protected workspace'}</div>
+          <div class='admin-title'>Judex Control Room{' · Royal Console' if superuser else ''}</div>
           <div class='admin-copy'>Review submitted feedback, inspect held-out model evaluation, and manage team access without interfering with the public complaint analyser.</div>
           <div class='admin-meta'>
             <span class='role-pill'>{role} · {named} ({username}){authority}</span>
