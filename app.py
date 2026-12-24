@@ -385,8 +385,9 @@ SUPERADMIN_THEME_CSS = """
 
 
 #: Persistent left navigation rail for the Control Room; replaces the centre
-#: horizontal tab bar on desktop widths while keeping the native tabs for
-#: accessibility, narrow screens, and Streamlit's per-tab widget state.
+#: horizontal section picker on narrow screens while keeping the fixed rail for
+#: desktop widths. Sections render from admin_active_tab directly (st.tabs cannot
+#: be driven programmatically, which made rail clicks look dead).
 ADMIN_RAIL_CSS = """
 <style>
   @media (min-width:1400px) {
@@ -409,7 +410,7 @@ ADMIN_RAIL_CSS = """
       background:linear-gradient(110deg,#143d93,#245fca) !important;
       border-color:rgba(241,207,114,.75) !important; color:#fff4cc !important;
     }
-    [data-testid="stTabs"] [role="tablist"] { display:none !important; }
+    .st-key-admin_section_picker { display:none !important; }
     .block-container { padding-left:15.5rem !important; }
   }
   @media (max-width:1399px) {
@@ -2362,6 +2363,9 @@ def render_admin_workspace(
             )
         else:
             active_tab = "Overview"
+        # Write the normalised value back: the section picker below reads this
+        # key as widget state and rejects values outside its options.
+        st.session_state["admin_active_tab"] = active_tab
     st.markdown(ADMIN_RAIL_CSS, unsafe_allow_html=True)
     if superuser:
         st.markdown(ADMIN_RAIL_SUPERADMIN_CSS, unsafe_allow_html=True)
@@ -2376,15 +2380,23 @@ def render_admin_workspace(
                 st.session_state["admin_active_tab"] = label
                 st.rerun()
 
-    tabs = st.tabs(tab_names, default=active_tab, key="admin_active_tab")
-    tab_overview, tab_queue, tab_history, tab_eval, tab_team, tab_notes = tabs[:6]
-    tab_super = tabs[6] if superuser else None
-    tab_reading = tabs[7] if superuser else None
+    # Sections render directly from admin_active_tab below. A horizontal
+    # picker (hidden by CSS on desktop, where the fixed rail is shown) keeps
+    # narrow screens navigable. Driving st.tabs programmatically does not
+    # work across Streamlit versions, which made the rail buttons appear dead.
+    with st.container(key="admin_section_picker", gap="xsmall"):
+        st.radio(
+            "Section",
+            tab_names,
+            key="admin_active_tab",
+            horizontal=True,
+            label_visibility="collapsed",
+        )
 
-    with tab_overview:
+    if active_tab == "Overview":
         render_admin_overview(repository)
 
-    with tab_queue:
+    if active_tab.startswith("Review Queue"):
         with st.expander("📞 Escalation — whom to contact & what to do", expanded=False):
             render_escalation_guide()
         queue_search = st.text_input(
@@ -2466,7 +2478,7 @@ def render_admin_workspace(
                     allow_edit=role_at_least(role, "admin"),
                 )
 
-    with tab_history:
+    if active_tab == "Reviewed History":
         filter_status = st.radio(
             "Filter history",
             ("approved", "rejected"),
@@ -2546,10 +2558,10 @@ def render_admin_workspace(
                     allow_edit=role_at_least(role, "admin"),
                 )
 
-    with tab_eval:
+    if active_tab == "Model Evaluation":
         render_evaluation_dashboard()
 
-    with tab_team:
+    if active_tab == "Team & Security":
         left_col, right_col = st.columns(2)
         with left_col:
             st.subheader("Change my password")
@@ -2632,7 +2644,7 @@ def render_admin_workspace(
         else:
             st.caption("No audit events recorded yet.")
 
-    with tab_notes:
+    if active_tab == "Notes":
         st.subheader("The Note Wall")
         st.caption("Shared paper trail for admins and reviewers. Everyone can read and post notes.")
         with st.form("add_admin_note_form", clear_on_submit=True):
@@ -2657,120 +2669,118 @@ def render_admin_workspace(
             for note in notes:
                 _render_note_card(note, auth, username, superuser)
 
-    if tab_super is not None:
-        with tab_super:
-            st.markdown(
-                """
-                <div class='console-card'>
-                  <h3>Highest-authority console</h3>
-                  <p>Reserved for <b>J Nagul (admin0)</b>. The named admin accounts below keep fixed
-                  authority levels: <b>admin0</b> is the only superadmin, while admin1–admin3 are
-                  administrators. Nobody in the panel can promote another account to superadmin.</p>
-                </div>
-                """,
-                unsafe_allow_html=True,
+    if superuser and active_tab == "Superadmin Console":
+        st.markdown(
+            """
+            <div class='console-card'>
+              <h3>Highest-authority console</h3>
+              <p>Reserved for <b>J Nagul (admin0)</b>. The named admin accounts below keep fixed
+              authority levels: <b>admin0</b> is the only superadmin, while admin1–admin3 are
+              administrators. Nobody in the panel can promote another account to superadmin.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        st.subheader("Named leadership directory")
+        directory_rows = []
+        for account_name, profile in ADMIN_DIRECTORY.items():
+            account = auth.get_user(account_name)
+            directory_rows.append(
+                {
+                    "Name": profile["display_name"],
+                    "Username": account_name,
+                    "Authority": profile["role"],
+                    "Status": "Active" if account and account["active"] else "Not provisioned",
+                }
             )
+        st.dataframe(pd.DataFrame(directory_rows), hide_index=True, use_container_width=True)
 
-            st.subheader("Named leadership directory")
-            directory_rows = []
-            for account_name, profile in ADMIN_DIRECTORY.items():
-                account = auth.get_user(account_name)
-                directory_rows.append(
-                    {
-                        "Name": profile["display_name"],
-                        "Username": account_name,
-                        "Authority": profile["role"],
-                        "Status": "Active" if account and account["active"] else "Not provisioned",
-                    }
+        st.subheader("Team administration")
+        reset_col, role_col = st.columns(2)
+        with reset_col:
+            st.markdown("**Reset another account's password**")
+            with st.form("superadmin_reset_form", clear_on_submit=True):
+                reset_target = st.selectbox(
+                    "Account",
+                    [a["username"] for a in users if a["username"] != username] or ["—"],
+                    key="superadmin_reset_target",
                 )
-            st.dataframe(pd.DataFrame(directory_rows), hide_index=True, use_container_width=True)
+                reset_pw = st.text_input(
+                    "New password", type="password", key="superadmin_reset_password"
+                )
+                reset_submit = st.form_submit_button("Reset password", use_container_width=True)
+            if reset_submit:
+                ok, msg = auth.reset_user_password(reset_target, reset_pw, actor=username)
+                if ok:
+                    st.success(msg)
+                else:
+                    st.error(msg)
+        with role_col:
+            st.markdown("**Promote or demote an administrator**")
+            with st.form("superadmin_role_form", clear_on_submit=True):
+                role_target = st.selectbox(
+                    "Account",
+                    [a["username"] for a in users if a["username"] != username] or ["—"],
+                    key="superadmin_role_target",
+                )
+                new_role = st.selectbox("Role", ("admin", "reviewer"), key="superadmin_new_role")
+                role_submit = st.form_submit_button("Update role", use_container_width=True)
+            if role_submit:
+                ok, msg = auth.set_user_role(role_target, new_role, actor=username)
+                if ok:
+                    st.success(msg)
+                else:
+                    st.error(msg)
 
-            st.subheader("Team administration")
-            reset_col, role_col = st.columns(2)
-            with reset_col:
-                st.markdown("**Reset another account's password**")
-                with st.form("superadmin_reset_form", clear_on_submit=True):
-                    reset_target = st.selectbox(
-                        "Account",
-                        [a["username"] for a in users if a["username"] != username] or ["—"],
-                        key="superadmin_reset_target",
-                    )
-                    reset_pw = st.text_input(
-                        "New password", type="password", key="superadmin_reset_password"
-                    )
-                    reset_submit = st.form_submit_button("Reset password", use_container_width=True)
-                if reset_submit:
-                    ok, msg = auth.reset_user_password(reset_target, reset_pw, actor=username)
-                    if ok:
-                        st.success(msg)
-                    else:
-                        st.error(msg)
-            with role_col:
-                st.markdown("**Promote or demote an administrator**")
-                with st.form("superadmin_role_form", clear_on_submit=True):
-                    role_target = st.selectbox(
-                        "Account",
-                        [a["username"] for a in users if a["username"] != username] or ["—"],
-                        key="superadmin_role_target",
-                    )
-                    new_role = st.selectbox("Role", ("admin", "reviewer"), key="superadmin_new_role")
-                    role_submit = st.form_submit_button("Update role", use_container_width=True)
-                if role_submit:
-                    ok, msg = auth.set_user_role(role_target, new_role, actor=username)
-                    if ok:
-                        st.success(msg)
-                    else:
-                        st.error(msg)
+        st.divider()
+        render_what_if_lab()
 
+        if superuser and is_superadmin(username):
             st.divider()
-            render_what_if_lab()
+            render_code_and_example_studio(repository, auth, username)
 
-            if superuser and is_superadmin(username):
-                st.divider()
-                render_code_and_example_studio(repository, auth, username)
-
-            st.divider()
-            st.subheader("Data & audit exports")
-            export_col, maintenance_col = st.columns(2)
-            with export_col:
-                st.caption("Exclusive to the highest-authority administrator.")
-                _download_csv(
-                    "Export all feedback",
-                    [dict(row) for row in repository.all_records(limit=5000)],
-                    "judex_all_feedback.csv",
-                    "download_all_feedback",
-                )
-                _download_csv(
-                    "Export full audit log",
-                    [dict(row) for row in auth.audit_logs(limit=5000)],
-                    "judex_audit_log.csv",
-                    "download_audit_log",
-                )
-            with maintenance_col:
-                st.caption("Data maintenance")
-                confirmed = st.checkbox(
-                    "I understand this permanently deletes all rejected feedback",
-                    key="confirm_rejected_purge",
-                )
-                if st.button(
-                    "Purge rejected feedback",
-                    key="purge_rejected",
-                    disabled=not confirmed,
-                    use_container_width=True,
-                ):
-                    removed = repository.delete_by_status("rejected")
-                    auth.audit(username, "rejected_feedback_purged", f"count={removed}")
-                    st.success(f"Permanently removed {removed} rejected record(s).")
-                    st.rerun()
-
-            st.caption(
-                f"System snapshot: {len(SECTIONS)} BNS sections · {len(CLASSIFIERS)} complaint "
-                f"categories · {len(load_curated_training())} curated training examples."
+        st.divider()
+        st.subheader("Data & audit exports")
+        export_col, maintenance_col = st.columns(2)
+        with export_col:
+            st.caption("Exclusive to the highest-authority administrator.")
+            _download_csv(
+                "Export all feedback",
+                [dict(row) for row in repository.all_records(limit=5000)],
+                "judex_all_feedback.csv",
+                "download_all_feedback",
             )
+            _download_csv(
+                "Export full audit log",
+                [dict(row) for row in auth.audit_logs(limit=5000)],
+                "judex_audit_log.csv",
+                "download_audit_log",
+            )
+        with maintenance_col:
+            st.caption("Data maintenance")
+            confirmed = st.checkbox(
+                "I understand this permanently deletes all rejected feedback",
+                key="confirm_rejected_purge",
+            )
+            if st.button(
+                "Purge rejected feedback",
+                key="purge_rejected",
+                disabled=not confirmed,
+                use_container_width=True,
+            ):
+                removed = repository.delete_by_status("rejected")
+                auth.audit(username, "rejected_feedback_purged", f"count={removed}")
+                st.success(f"Permanently removed {removed} rejected record(s).")
+                st.rerun()
 
-    if tab_reading is not None:
-        with tab_reading:
-            render_reading_room(repository, auth, username)
+        st.caption(
+            f"System snapshot: {len(SECTIONS)} BNS sections · {len(CLASSIFIERS)} complaint "
+            f"categories · {len(load_curated_training())} curated training examples."
+        )
+
+    if superuser and active_tab == "Reading Room":
+        render_reading_room(repository, auth, username)
 
 
 def render_about_popover() -> None:
