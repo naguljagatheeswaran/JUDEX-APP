@@ -8,6 +8,46 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics.pairwise import cosine_similarity
 
 
+# ---------------------------------------------------------------------------
+# Hinglish / vernacular normalisation
+# ---------------------------------------------------------------------------
+
+# Many Indian complaints mix Hindi words into English. The training data is
+# English, so map common Hinglish terms onto their English meaning BEFORE
+# vectorising. Rules are ordered: longer/more specific phrases first.
+# This is inference-time domain adaptation; it never rewrites training data.
+_HINGLISH_RULES: tuple[tuple[str, str], ...] = (
+    (r"\bchhed\s*chhad\b|\bchhed-chhad\b|\bchhedchhad\b", "sexual harassment touched"),
+    (r"\bbura\s+kaam\b|\bburi\s+baat\b|\bgalat\s+kaam\b", "sexual abuse"),
+    (r"\bgalat\s+hua\b", "sexual abuse"),
+    (r"\bpaise?\s+kat\s+gay[ae]\b", "money deducted from my account fraud"),
+    (r"\bmaar\s*peet\b|\bmaarpeet\b", "beaten hit"),
+    (r"\bdhokha\b|\bdhoka\b|\bthagi\b", "cheated fraud"),
+    (r"\bdhamki\b|\bdhamkaya\b", "threatened me"),
+    (r"\bchori\b|\bchor\b|\bchuraya\b", "theft stolen"),
+    (r"\bloot\b|\bloota\b", "robbed"),
+    (r"\bdahej\b", "dowry"),
+    (r"\bagwa\b|\bagwah\b", "kidnapped"),
+    (r"\bmaar[ai]\b|\bmaara\b", "hit beat"),
+    (r"\bbacchi\b|\bbeti\b", "daughter child"),
+    (r"\bbachcha\b|\bbacha\b|\bbacche\b", "child"),
+    (r"\bpadosi\b|\bpadoshi\b", "neighbour"),
+    (r"\bpati\b", "husband"),
+    (r"\bsaas\b|\bsasural\b|\bsasur\b", "in-laws"),
+    (r"\bbhai\b", "brother"),
+    (r"\bjhagda\b", "fight"),
+    (r"\bpaisa\b|\bpaise\b", "money"),
+)
+
+
+def normalise_complaint(text: str) -> str:
+    """Translate common Hinglish complaint words into English in place."""
+    normalised = text
+    for pattern, replacement in _HINGLISH_RULES:
+        normalised = re.sub(pattern, replacement, normalised, flags=re.IGNORECASE)
+    return normalised
+
+
 @dataclass(frozen=True)
 class ComplaintClassifier:
     name: str
@@ -30,6 +70,7 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
             "stole", "stolen", "theft", "taken", "took", "missing",
             "wallet", "mobile", "phone", "bag", "purse", "bicycle",
             "laptop", "watch", "jewelry", "jewellery", "chain",
+            "lifted", "went missing",
         ),
         (
             "My mobile phone was stolen from my bag.",
@@ -83,7 +124,8 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
             "otp", "bank", "banking", "link", "online transaction",
             "payment request", "fraudster", "upi", "unauthorized",
             "transaction", "account", "verification", "payment",
-            "transfer",
+            "transfer", "online", "fake message", "money deducted",
+            "account blocked",
         ),
         (
             "Someone cheated me through an online transaction.",
@@ -245,7 +287,8 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
         (
             "repeatedly", "keeps", "contacting", "unwanted messages",
             "following", "harassed", "bothering", "calling",
-            "continuously", "stop contacting",
+            "continuously", "stop contacting", "followed me", "follows me",
+            "dirty messages", "obscene messages",
         ),
         (
             "Someone keeps disturbing and threatening me.",
@@ -299,6 +342,8 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
             "punched", "punched me", "slapped", "hit me", "beat me", "kicked",
             "injured", "fracture", "broken bone", "assaulted", "attacked",
             "knife", "weapon", "restrained", "confined", "locked me",
+            "beaten", "hits me", "hits my mother", "domestic violence",
+            "tortured me",
         ),
         (
             "A person punched me and injured me.",
@@ -542,6 +587,7 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
             "damaged my property", "broke my window", "damaged my car",
             "destroyed", "vandalized", "vandalised", "property damage",
             "set fire to", "damaged the vehicle", "killed my animal",
+            "broke my car window", "smashed",
         ),
         (
             "Someone deliberately damaged my car.",
@@ -633,9 +679,16 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
         "Sexual violence, unwanted sexual conduct, harassment, voyeurism, or stalking of a sexual nature",
         (63, 64, 65, 70, 74, 75, 76, 77, 78, 79),
         (
-            "rape", "sexual assault", "sexual harassment", "unwanted sexual",
-            "touched me", "voyeurism", "stalking", "followed me repeatedly",
-            "disrobe", "harassed me sexually",
+            "rape", "raped", "attempted rape", "sexual assault", "sexual abuse",
+            "sexually abused", "sexual harassment", "unwanted sexual",
+            "molested", "molestation", "molest", "groped", "fondled",
+            "inappropriately touched", "touched inappropriately",
+            "touched my daughter", "touched my son", "touched a child",
+            "touched the child", "touched her inappropriately",
+            "touched me", "bad touch", "private parts", "uncle touched me",
+            "touched me there", "did bad things", "bad things to my",
+            "voyeurism", "stalking", "followed me repeatedly",
+            "disrobe", "harassed me sexually", "exposed himself", "pocso",
         ),
         (
             "Someone sexually harassed me.",
@@ -648,6 +701,10 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
             "A person tried to disrobe me by force.",
             "Someone watched me without my knowledge in a private situation.",
             "I reported a sexual assault.",
+            "My daughter was molested by a neighbour.",
+            "A man touched my daughter inappropriately.",
+            "I was sexually abused as a child and want to report it now.",
+            "Someone groped me in a crowded bus.",
         ),
     ),
 
@@ -809,6 +866,36 @@ CLASSIFIERS: tuple[ComplaintClassifier, ...] = (
             "I returned an item to the shop and received a full refund on the spot.",
             "Someone entered my shop during business hours, browsed, and walked out without buying.",
             "I blocked a punch thrown at me and held the attacker until security arrived.",
+            "My daughter came home late and I was worried; she was safe with a friend.",
+            "I lost my wallet somewhere in the house and found it under the sofa.",
+            "The shopkeeper gave me the wrong change by mistake and returned it.",
+            "A neighbour's dog barked at night; there was no attack or injury.",
+            "I slipped on the stairs and hurt my knee; nobody pushed me.",
+            "Two drivers argued after a minor collision and exchanged insurance details.",
+            "My landlord and I disagree about painting charges in the deposit.",
+            "I thought my laptop was stolen but my brother had borrowed it with permission.",
+            "A delivery agent left the parcel with the security guard as agreed.",
+            "I accidentally broke a glass at a restaurant and paid for it.",
+            "The office deducted tax from my salary as required by law.",
+            "A friend and I split the bill and there was no dispute.",
+            "Someone returned the phone I left in a taxi after I called it.",
+            "I was worried about a suspicious noise; it was just a stray cat.",
+            "The bank charged a fee that my contract clearly states.",
+            "My cousin and I had a loud argument about a movie and made up.",
+            "A stranger bumped into me and apologized; no injury.",
+            "I got a wrong-number call and nothing bad happened.",
+            "The school bus was late and the driver apologized.",
+            "A shop security guard checked my bag politely at the exit.",
+            "I found a dog in my garden and returned it to its owner.",
+            "My friend borrowed money and repaid it as promised.",
+            "I disputed a bill with the electricity company through their helpline.",
+            "Someone knocked on my door asking for directions.",
+            "I got an injury playing cricket; it was an accident.",
+            "The police stopped me for a routine check and let me go.",
+            "I hit a pothole and damaged my bike; nobody else was involved.",
+            "My package arrived damaged and the seller issued a refund.",
+            "I had a disagreement with a colleague over a presentation, no threats.",
+            "A pedestrian crossed suddenly and I braked in time; no collision.",
         ),
     ),
 
@@ -933,7 +1020,7 @@ class TopicClassifier:
         they are intentionally given much less influence than the model.
         """
 
-        normalised = re.sub(r"\s+", " ", text.lower()).strip()
+        normalised = re.sub(r"\s+", " ", normalise_complaint(text).lower()).strip()
 
         scores: dict[str, float] = {}
 
@@ -999,6 +1086,8 @@ class TopicClassifier:
         The keyword component exists mainly for interpretability and
         robustness on very short complaints.
         """
+
+        text = normalise_complaint(text)
 
         if not text or not text.strip():
             return {

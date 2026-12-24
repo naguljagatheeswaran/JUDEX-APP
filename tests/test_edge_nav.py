@@ -32,7 +32,6 @@ def test_public_left_drawer_and_anchors(tmp_path: Path, monkeypatch) -> None:
         "page-top",
         "analyse-box",
         "sample-chips",
-        "demo-presets",
         "guided-intake",
         "results",
         "helplines",

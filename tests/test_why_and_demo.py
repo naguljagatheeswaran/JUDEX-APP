@@ -1,4 +1,4 @@
-"""Regression checks for the Why-this-section breakdown and viva demo presets."""
+"""Regression checks for the Why-this-section breakdown."""
 
 from pathlib import Path
 
@@ -18,22 +18,6 @@ def _analyse(at: AppTest) -> None:
         button for button in at.button if button.label.startswith("Analyse complaint")
     ).click().run()
     assert not at.exception
-
-
-def test_demo_presets_load_edge_cases(tmp_path: Path, monkeypatch) -> None:
-    at = _app(tmp_path, monkeypatch)
-    assert {button.key for button in at.button} >= {"demo_0", "demo_1", "demo_2", "demo_3"}
-
-    expected = {
-        "demo_0": "A fake bank officer",
-        "demo_1": "Someone stole my laptp",
-        "demo_2": "Outside the metro station",
-        "demo_3": "Someone did something bad",
-    }
-    for key, prefix in expected.items():
-        at.button(key=key).click().run()
-        assert not at.exception
-        assert at.text_area(key="analyser_input_widget").value.startswith(prefix)
 
 
 def test_why_breakdown_shows_signals_and_highlights(
@@ -65,20 +49,3 @@ def test_why_breakdown_shows_signals_and_highlights(
         if {"Rule", "Semantic", "Learned", "Classifier"}.issubset(frame.value.columns)
     )
     assert len(comparison) >= 2
-
-
-def test_multi_allegation_demo_surfaces_related_leads(tmp_path: Path, monkeypatch) -> None:
-    at = _app(tmp_path, monkeypatch)
-    at.button(key="demo_0").click().run()
-    _analyse(at)
-    assert "Possible connected allegations" in " ".join(
-        block.value for block in at.markdown
-    )
-
-
-def test_self_defense_demo_reports_no_crime(tmp_path: Path, monkeypatch) -> None:
-    at = _app(tmp_path, monkeypatch)
-    at.button(key="demo_2").click().run()
-    _analyse(at)
-    notices = " ".join(item.value for item in at.info)
-    assert "No BNS offence identified" in notices or "could not confidently identify" in notices

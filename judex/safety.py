@@ -18,6 +18,19 @@ _URGENT_TERMS = (
     "right now", "trapped", "child", "minor", "schoolgirl", "schoolboy",
 )
 
+# Harm this serious must never be hidden by a weak "No Crime" classifier guess.
+_SERIOUS_HARM_RE = re.compile(
+    r"\b(?:rape|raped|molest(?:ed|ation)?|sexual(?:ly)?|abuse(?:d)?|pocso|"
+    r"murder(?:ed)?|kill(?:ed)?|stab(?:bed)?|gun|weapon|kidnap(?:ped)?|"
+    r"traffick(?:ed|ing)?|suicide|self-harm|dowry)\b",
+    re.IGNORECASE,
+)
+
+
+def has_serious_harm_signal(text: str) -> bool:
+    """True when a narrative mentions harm serious enough to never suppress results."""
+    return bool(_SERIOUS_HARM_RE.search(text))
+
 
 def redact_pii(text: str) -> str:
     """Mask emails, Aadhaar-like numbers, phone numbers, account numbers, and OTPs."""
@@ -38,9 +51,9 @@ def detect_safety_helplines(text: str, top_category: str = "") -> tuple[bool, li
     helplines: list[tuple[str, str]] = [("Emergency (Police / Medical)", "Call 112")]
     if any(k in lower or k in cat_lower for k in ("upi", "otp", "bank", "cyber", "online", "phish", "fraud", "scam", "cheat")):
         helplines.append(("Cyber Crime Helpline", "Call 1930 or report at cybercrime.gov.in"))
-    if any(k in lower or k in cat_lower for k in ("woman", "wife", "husband", "domestic", "dowry", "stalk", "modesty", "harass", "sexual")):
+    if any(k in lower or k in cat_lower for k in ("woman", "wife", "husband", "domestic", "dowry", "stalk", "modesty", "harass", "sexual", "molest", "rape", "abuse")):
         helplines.append(("Women Helpline", "Call 181 or 1091"))
-    if any(k in lower for k in ("child", "minor", "boy", "girl", "school")):
+    if any(k in lower for k in ("child", "minor", "boy", "girl", "school", "daughter", "son")):
         helplines.append(("Childline India", "Call 1098"))
     helplines.append(("Free Legal Aid (NALSA)", "Call 15100"))
     return is_urgent, helplines

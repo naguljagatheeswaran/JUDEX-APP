@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from judex.classifiers import CLASSIFIERS, NO_CRIME_CATEGORY, TopicClassifier
 from judex.matcher import BNSMatcher, Match
+from judex.safety import has_serious_harm_signal
 
 
 @dataclass(frozen=True)
@@ -45,7 +46,15 @@ class JudexEngine:
         probabilities = self.topic_classifier.probabilities(text)
         ordered = sorted(probabilities.items(), key=lambda item: item[1], reverse=True)
         top_category = ordered[0][0] if ordered else ""
-        if top_category == NO_CRIME_CATEGORY:
+        top_probability = ordered[0][1] if ordered else 0.0
+        # Only suppress BNS results when "No Crime" is an actual confident
+        # verdict. A weak guess must never hide a real allegation, and serious
+        # harm language always keeps the matcher in the loop.
+        if (
+            top_category == NO_CRIME_CATEGORY
+            and top_probability >= 0.34
+            and not has_serious_harm_signal(text)
+        ):
             return Analysis(probabilities, [], ())
 
         prepared = self.matcher.prepare(text)
@@ -60,7 +69,6 @@ class JudexEngine:
         # independently plausible topics, and use each as a routing hint to
         # surface a separate section lead.  This avoids pretending there is
         # one definitive provision while keeping the result compact.
-        top_probability = ordered[0][1] if ordered else 0.0
         related: list[RelatedAllegation] = []
         seen_sections: set[int] = set()
         for category, probability in ordered:

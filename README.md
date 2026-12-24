@@ -39,6 +39,25 @@ The What-if Lab is ephemeral: it builds a temporary matcher with the chosen weig
 
 Use environment variables or `.streamlit/secrets.toml` to configure the four account passwords (`JUDEX_ADMIN_*`, `JUDEX_SECOND_ADMIN_*`, `JUDEX_THIRD_ADMIN_*`, `JUDEX_FOURTH_ADMIN_*`).
 
+## Optional AI explanation (LLM)
+
+The core Judex engine is fully offline and needs no LLM. An optional explainer can be enabled on top of it; when it is not configured, the UI is unchanged.
+
+Configure any OpenAI-compatible endpoint through environment variables or `.streamlit/secrets.toml`:
+
+| Variable | Meaning |
+| --- | --- |
+| `JUDEX_LLM_MODEL` | Model name. Setting this enables the feature. |
+| `JUDEX_LLM_BASE_URL` | API base URL (default `http://localhost:11434/v1`, i.e. local Ollama). |
+| `JUDEX_LLM_API_KEY` | API key. Optional for a local server; required for hosted providers. |
+
+Examples:
+
+- Local Ollama: `JUDEX_LLM_MODEL=llama3.2` (Ollama must be running).
+- Hosted OpenAI-compatible: `JUDEX_LLM_MODEL=<model>`, `JUDEX_LLM_BASE_URL=https://api.openai.com/v1`, `JUDEX_LLM_API_KEY=<key>`.
+
+Safeguards in `judex/llm.py`: the complaint is PII-redacted before transmission, the user must tick a consent box, the model only receives the top candidate sections produced by the deterministic matcher, any section number outside that shortlist is discarded, and network/parsing failures silently fall back to the normal results. The explanation is clearly labelled as possibly wrong and not legal advice.
+
 ## Testing
 
 Run:
@@ -50,6 +69,8 @@ pytest -q
 The complete BNS catalogue-coverage test and complaint-classifier held-out test now run on every normal pytest invocation; they are no longer marked as optional `slow` tests.
 
 The test suite checks dataset splits, coverage of all 358 BNS sections and 24 complaint categories, training/test disjointness, the complaint-classifier held-out set, and the core matcher regression cases.
+
+A separate real-world stress set (`tests/data/real_world_cases.csv`) covers messy phrasing, Hinglish and euphemisms, with a regression floor in `tests/test_real_world_stress.py`. Hinglish is normalised to English before vectorising (`normalise_complaint` in `judex/classifiers.py`) and serious-harm language can never be silenced by a weak "No Crime" guess (`judex/engine.py`).
 
 ## Data caution
 
