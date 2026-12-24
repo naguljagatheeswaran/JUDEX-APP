@@ -63,7 +63,7 @@ def test_admin_left_rail_replaces_centre_options(tmp_path: Path, monkeypatch) ->
     assert len(at.sidebar) == 0
 
     html = " ".join(block.value for block in at.markdown)
-    assert 'class="admin-rail-marker"' in html
+    assert ".st-key-admin_left_rail .stButton > button" in html
     assert "admin_active_tab" in at.session_state
     at.button(key="admin_rail_nav_5").click().run()
     assert not at.exception

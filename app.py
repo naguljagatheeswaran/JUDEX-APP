@@ -407,24 +407,23 @@ SUPERADMIN_THEME_CSS = """
 #: accessibility, narrow screens, and Streamlit's per-tab widget state.
 ADMIN_RAIL_CSS = """
 <style>
-  .admin-rail-marker { display:none; }
   @media (min-width:1400px) {
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] {
+    .st-key-admin_left_rail {
       position:fixed !important; left:1rem; top:50%; transform:translateY(-50%);
       width:13rem; z-index:80; padding:.75rem; border-radius:16px;
       background:linear-gradient(160deg,rgba(10,24,52,.96),rgba(4,9,21,.97));
       border:1px solid rgba(241,207,114,.3); box-shadow:0 18px 50px rgba(0,0,0,.45);
     }
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button {
+    .st-key-admin_left_rail .stButton > button {
       text-align:left !important; font-size:.82rem !important; min-height:2.15rem !important;
       padding:.4rem .7rem !important; border-radius:10px !important; margin:.18rem 0 !important;
       background:rgba(20,61,147,.32) !important; border:1px solid rgba(154,186,247,.24) !important;
       color:#e8eeff !important; box-shadow:none !important;
     }
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button:hover {
+    .st-key-admin_left_rail .stButton > button:hover {
       background:rgba(36,95,202,.45) !important; border-color:rgba(241,207,114,.55) !important;
     }
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button[kind="primary"] {
+    .st-key-admin_left_rail .stButton > button[kind="primary"] {
       background:linear-gradient(110deg,#143d93,#245fca) !important;
       border-color:rgba(241,207,114,.75) !important; color:#fff4cc !important;
     }
@@ -432,7 +431,7 @@ ADMIN_RAIL_CSS = """
     .block-container { padding-left:15.5rem !important; }
   }
   @media (max-width:1399px) {
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] { display:none !important; }
+    .st-key-admin_left_rail { display:none !important; }
   }
 </style>
 """
@@ -440,18 +439,18 @@ ADMIN_RAIL_CSS = """
 ADMIN_RAIL_SUPERADMIN_CSS = """
 <style>
   @media (min-width:1400px) {
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] {
+    .st-key-admin_left_rail {
       background:linear-gradient(160deg,rgba(24,11,43,.96),rgba(8,3,18,.97)) !important;
       border-color:rgba(192,132,252,.4) !important;
     }
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button {
+    .st-key-admin_left_rail .stButton > button {
       background:rgba(88,28,135,.28) !important; border-color:rgba(168,85,247,.3) !important;
       color:#f3e8ff !important;
     }
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button:hover {
+    .st-key-admin_left_rail .stButton > button:hover {
       background:rgba(147,51,234,.4) !important; border-color:rgba(216,180,254,.6) !important;
     }
-    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button[kind="primary"] {
+    .st-key-admin_left_rail .stButton > button[kind="primary"] {
       background:linear-gradient(110deg,#5b21b6,#9333ea) !important;
       border-color:rgba(216,180,254,.8) !important; color:#faf0ff !important;
     }
@@ -2133,16 +2132,16 @@ def render_admin_workspace(
     st.markdown(ADMIN_RAIL_CSS, unsafe_allow_html=True)
     if superuser:
         st.markdown(ADMIN_RAIL_SUPERADMIN_CSS, unsafe_allow_html=True)
-    st.markdown('<div class="admin-rail-marker"></div>', unsafe_allow_html=True)
-    for index, label in enumerate(tab_names):
-        if st.button(
-            label,
-            key=f"admin_rail_nav_{index}",
-            type="primary" if label == active_tab else "secondary",
-            use_container_width=True,
-        ):
-            st.session_state["admin_active_tab"] = label
-            st.rerun()
+    with st.container(key="admin_left_rail", gap="xsmall"):
+        for index, label in enumerate(tab_names):
+            if st.button(
+                label,
+                key=f"admin_rail_nav_{index}",
+                type="primary" if label == active_tab else "secondary",
+                use_container_width=True,
+            ):
+                st.session_state["admin_active_tab"] = label
+                st.rerun()
 
     tabs = st.tabs(tab_names, default=active_tab, key="admin_active_tab")
     tab_overview, tab_queue, tab_history, tab_eval, tab_team, tab_notes = tabs[:6]
