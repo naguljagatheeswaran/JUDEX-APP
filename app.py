@@ -127,6 +127,40 @@ st.markdown(
       .hero::after { content:""; position:absolute; width:240px; height:240px; right:-80px; top:-105px; border-radius:50%; background:radial-gradient(circle,rgba(211,176,85,.16),transparent 66%); }
       .eyebrow { color:#d8b85f; font-family:'DM Mono',monospace; text-transform:uppercase; font-size:.67rem; letter-spacing:.13em; margin-bottom:.48rem; }
       .hero-title { font-family:'Playfair Display',serif; font-size:2.1rem; line-height:1.08; color:#fcfbf5; margin:0; font-weight:700; }
+
+      /* ---- Public click-to-open left drawer ---- */
+      html { scroll-behavior:smooth; }
+      .anchor-point { height:0; scroll-margin-top:5rem; }
+      details.public-edge-drawer { position:fixed; left:0; top:0; bottom:0; z-index:200; pointer-events:none; }
+      details.public-edge-drawer > summary {
+        pointer-events:auto; list-style:none; cursor:pointer; position:absolute; left:0; top:50%;
+        transform:translateY(-50%); width:2.45rem; min-height:8.5rem;
+        display:flex; align-items:center; justify-content:center;
+        writing-mode:vertical-rl; text-orientation:mixed; letter-spacing:.22em;
+        background:linear-gradient(160deg,rgba(20,61,147,.92),rgba(6,14,32,.95));
+        border:1px solid rgba(241,207,114,.42); border-left:none; border-radius:0 14px 14px 0;
+        box-shadow:8px 0 28px rgba(0,0,0,.35); color:#ffe9ac;
+        font-family:'DM Mono',monospace; font-size:.72rem; font-weight:500; text-transform:uppercase;
+      }
+      details.public-edge-drawer > summary::-webkit-details-marker { display:none; }
+      details.public-edge-drawer > summary:hover { background:linear-gradient(160deg,#245fca,#102452); }
+      details.public-edge-drawer[open] > summary { left:14.6rem; border-radius:14px 0 0 14px; border-left:1px solid rgba(241,207,114,.42); border-right:none; }
+      .edge-drawer-panel {
+        pointer-events:auto; position:absolute; left:0; top:0; bottom:0; width:14.6rem;
+        overflow-y:auto; padding:1.1rem .95rem 2rem;
+        background:linear-gradient(180deg,rgba(9,20,44,.97),rgba(4,9,21,.98));
+        border-right:1px solid rgba(241,207,114,.3); box-shadow:14px 0 45px rgba(0,0,0,.45);
+      }
+      .edge-drawer-title { color:#f1cf72; font-family:'Playfair Display',serif; font-size:1.05rem; margin-bottom:.15rem; }
+      .edge-drawer-sub { color:#a7bbe6; font-family:'DM Mono',monospace; font-size:.62rem; letter-spacing:.12em; text-transform:uppercase; margin-bottom:.9rem; }
+      .edge-drawer-group { color:#c9d6f0; font-family:'DM Mono',monospace; font-size:.62rem; letter-spacing:.14em; text-transform:uppercase; margin:1rem 0 .45rem; padding-bottom:.3rem; border-bottom:1px solid rgba(121,149,203,.22); }
+      .edge-drawer-panel a {
+        display:block; padding:.48rem .6rem; margin:.2rem 0; border-radius:9px;
+        color:#e8eeff; text-decoration:none; font-family:'DM Sans',sans-serif; font-size:.84rem;
+        border:1px solid transparent; transition:all .15s ease;
+      }
+      .edge-drawer-panel a:hover { background:rgba(36,95,202,.28); border-color:rgba(241,207,114,.4); color:#fff4cc; }
+      @media (max-width:1399px) { details.public-edge-drawer { display:none; } }
       .hero-copy { color:#b7c5df; font-size:.94rem; max-width:760px; margin-top:.65rem; line-height:1.6; }
       .stat-row { display:flex; gap:.62rem; flex-wrap:wrap; margin-top:1rem; }
       .stat-chip { display:inline-flex; align-items:center; gap:.42rem; padding:.42rem .72rem; border:1px solid rgba(118,154,230,.22); border-radius:999px; background:rgba(16,36,81,.52); color:#dfe8fb; font-size:.74rem; }
@@ -364,6 +398,64 @@ SUPERADMIN_THEME_CSS = """
     box-shadow:inset 0 0 0 1px rgba(216,180,254,.5) !important; }
   .term-pill { border-color:rgba(192,132,252,.5) !important;
     background:rgba(147,51,234,.2) !important; color:#f3dcff !important; }
+</style>
+"""
+
+
+#: Persistent left navigation rail for the Control Room; replaces the centre
+#: horizontal tab bar on desktop widths while keeping the native tabs for
+#: accessibility, narrow screens, and Streamlit's per-tab widget state.
+ADMIN_RAIL_CSS = """
+<style>
+  .admin-rail-marker { display:none; }
+  @media (min-width:1400px) {
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] {
+      position:fixed !important; left:1rem; top:50%; transform:translateY(-50%);
+      width:13rem; z-index:80; padding:.75rem; border-radius:16px;
+      background:linear-gradient(160deg,rgba(10,24,52,.96),rgba(4,9,21,.97));
+      border:1px solid rgba(241,207,114,.3); box-shadow:0 18px 50px rgba(0,0,0,.45);
+    }
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button {
+      text-align:left !important; font-size:.82rem !important; min-height:2.15rem !important;
+      padding:.4rem .7rem !important; border-radius:10px !important; margin:.18rem 0 !important;
+      background:rgba(20,61,147,.32) !important; border:1px solid rgba(154,186,247,.24) !important;
+      color:#e8eeff !important; box-shadow:none !important;
+    }
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button:hover {
+      background:rgba(36,95,202,.45) !important; border-color:rgba(241,207,114,.55) !important;
+    }
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button[kind="primary"] {
+      background:linear-gradient(110deg,#143d93,#245fca) !important;
+      border-color:rgba(241,207,114,.75) !important; color:#fff4cc !important;
+    }
+    [data-testid="stTabs"] [role="tablist"] { display:none !important; }
+    .block-container { padding-left:15.5rem !important; }
+  }
+  @media (max-width:1399px) {
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] { display:none !important; }
+  }
+</style>
+"""
+
+ADMIN_RAIL_SUPERADMIN_CSS = """
+<style>
+  @media (min-width:1400px) {
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] {
+      background:linear-gradient(160deg,rgba(24,11,43,.96),rgba(8,3,18,.97)) !important;
+      border-color:rgba(192,132,252,.4) !important;
+    }
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button {
+      background:rgba(88,28,135,.28) !important; border-color:rgba(168,85,247,.3) !important;
+      color:#f3e8ff !important;
+    }
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button:hover {
+      background:rgba(147,51,234,.4) !important; border-color:rgba(216,180,254,.6) !important;
+    }
+    [data-testid="stElementContainer"]:has(.admin-rail-marker) + [data-testid="stElementContainer"] .stButton > button[kind="primary"] {
+      background:linear-gradient(110deg,#5b21b6,#9333ea) !important;
+      border-color:rgba(216,180,254,.8) !important; color:#faf0ff !important;
+    }
+  }
 </style>
 """
 
@@ -2027,7 +2119,32 @@ def render_admin_workspace(
     ]
     if superuser:
         tab_names.append("Superadmin Console")
-    tabs = st.tabs(tab_names)
+
+    # Desktop navigation lives in a fixed left rail; native tabs remain for
+    # narrow screens, keyboard navigation, and per-section widget state.
+    active_tab = st.session_state.setdefault("admin_active_tab", "Overview")
+    if active_tab not in tab_names:
+        if str(active_tab).startswith("Review Queue"):
+            active_tab = next(
+                (name for name in tab_names if name.startswith("Review Queue")), "Overview"
+            )
+        else:
+            active_tab = "Overview"
+    st.markdown(ADMIN_RAIL_CSS, unsafe_allow_html=True)
+    if superuser:
+        st.markdown(ADMIN_RAIL_SUPERADMIN_CSS, unsafe_allow_html=True)
+    st.markdown('<div class="admin-rail-marker"></div>', unsafe_allow_html=True)
+    for index, label in enumerate(tab_names):
+        if st.button(
+            label,
+            key=f"admin_rail_nav_{index}",
+            type="primary" if label == active_tab else "secondary",
+            use_container_width=True,
+        ):
+            st.session_state["admin_active_tab"] = label
+            st.rerun()
+
+    tabs = st.tabs(tab_names, default=active_tab, key="admin_active_tab")
     tab_overview, tab_queue, tab_history, tab_eval, tab_team, tab_notes = tabs[:6]
     tab_super = tabs[6] if superuser else None
 
@@ -2849,7 +2966,38 @@ def render_download_summary(
     )
 
 
+PUBLIC_LEFT_DRAWER_HTML = """
+<details class="public-edge-drawer" aria-label="Quick tools and navigation">
+  <summary>☰ Quick tools</summary>
+  <div class="edge-drawer-panel">
+    <div class="edge-drawer-title">Quick tools</div>
+    <div class="edge-drawer-sub">Judex · BNS Helper</div>
+    <div class="edge-drawer-group">Navigate</div>
+    <a href="#page-top">↑ Top</a>
+    <a href="#analyse-box">⚖️ Analyse</a>
+    <a href="#sample-chips">✨ Samples</a>
+    <a href="#demo-presets">🎭 Demo presets</a>
+    <a href="#guided-intake">📝 Guided intake</a>
+    <a href="#results">📊 Results</a>
+    <a href="#bns-lookup">🔎 BNS lookup</a>
+    <div class="edge-drawer-group">Helper</div>
+    <a href="#legal-notice">⚠️ Legal notice</a>
+    <a href="#helplines">🚨 Helplines</a>
+    <a href="#evidence-checklist">✅ Evidence checklist</a>
+    <a href="#summary-download">📄 Download summary</a>
+  </div>
+</details>
+"""
+
+
+def _anchor(name: str) -> None:
+    """Invisible scroll target for the click-to-open left drawer."""
+    st.markdown(f'<div id="{name}" class="anchor-point"></div>', unsafe_allow_html=True)
+
+
 def render_analyser_workspace(repository: FeedbackRepository) -> None:
+    st.markdown(PUBLIC_LEFT_DRAWER_HTML, unsafe_allow_html=True)
+    _anchor("page-top")
     if "analyser_input_widget" not in st.session_state:
         st.session_state["analyser_input_widget"] = ""
 
@@ -2888,6 +3036,8 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
         unsafe_allow_html=True,
     )
 
+    _anchor("legal-notice")
+    _anchor("guided-intake")
     st.markdown('<div class="workspace-label">Describe the incident</div>', unsafe_allow_html=True)
     with st.expander("Guided intake (optional) — build your description step by step"):
         g_col1, g_col2 = st.columns(2)
@@ -2915,6 +3065,7 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             else:
                 st.warning("Fill at least one field above first.")
 
+    _anchor("analyse-box")
     with st.container(border=True):
         input_text = st.text_area(
             "Describe what happened",
@@ -2923,7 +3074,9 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             key="analyser_input_widget",
             help="Avoid sharing Aadhaar numbers, bank account details, passwords, OTPs, addresses, or other sensitive identifiers.",
         )
+        _anchor("sample-chips")
         render_sample_chips()
+        _anchor("demo-presets")
         render_demo_presets()
         st.caption(
             "Tip: Write the actions, property or money involved, threats/force, and any online account or message. Do not include passwords, OTPs, or full account numbers."
@@ -2969,6 +3122,7 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
     top_classifier = ""
     results = []
     best = None
+    _anchor("results")
     if analysis is not None:
         results = analysis.section_matches
         best = results[0] if results else None
@@ -3039,14 +3193,18 @@ def render_analyser_workspace(repository: FeedbackRepository) -> None:
             best.section.number if best is not None else None,
         )
 
+    _anchor("helplines")
+    _anchor("evidence-checklist")
     st.divider()
     render_lawyer_recommendation(top_classifier)
+    _anchor("summary-download")
     render_download_summary(
         st.session_state.get("latest_input_text", ""),
         top_classifier,
         results,
         best,
     )
+    _anchor("bns-lookup")
     render_bns_lookup()
 
 
