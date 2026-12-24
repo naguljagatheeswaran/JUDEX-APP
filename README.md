@@ -14,6 +14,16 @@ Judex is a classification/helper prototype for routing plain-language complaints
 - Every BNS section has 80 training and 20 held-out examples.
 - Every complaint category has 120 training and 30 held-out examples.
 
+## Public complaint analyser
+
+- **One-click samples & guided intake** — sample-complaint chips under the text box, plus a guided question flow that builds the complaint for you.
+- **Two-stage routing** — a complaint category (24) plus a shortlist of likely BNS sections with confidence, surfacing up to three separately supported leads for review.
+- **"Why this section?" breakdown** — every suggestion exposes its weighted signals (rule/keyword score, semantic similarity, learned feedback score, stage-1 classifier signal) with the matching terms highlighted in the narrative.
+- **No Crime / Self-Defense classifier** — lawful self-defence or non-criminal narratives suppress BNS sections, while serious-harm language can never be silenced by a weak "No Crime" guess.
+- **Written complaint draft** — a downloadable Markdown complaint draft and evidence checklist, with PII redaction and contextual helplines and safety guidance.
+- **Reference tools** — quick BNS section lookup, plain-language details for each matched section, a lawyer recommender by complaint category, session history, and a low-confidence filter.
+- **Navigation** — a click-to-open left drawer with anchors to every section of the page.
+
 ## Admin hierarchy and Control Room
 
 The Control Room is a protected workspace separated from the public complaint analyser.
@@ -31,10 +41,11 @@ The Control Room is a protected workspace separated from the public complaint an
 - **Notes** — shared Note Wall: everyone signed in can post and read; only the author or `admin0` can delete a note.
 - **Model Evaluation** — held-out prototype metrics.
 - **Team & Security** — password change, account directory, account creation, and filterable audit log.
-- **Superadmin Console (`admin0` only)** — named leadership directory, role changes, password resets, a What-if Lab for sandboxing scoring weights and confidence gates on the 23 held-out cases, a Code & Example Studio (read-only source viewer, live approved-example authoring, and raw-signal test runner), full feedback/audit exports, and rejected-feedback purge.
-- **Reading Room (`admin0` only)** — a private PDF shelf. Upload up to **3 books** (PDF only, max 50 MB each) straight from the console, read them in the built-in viewer (zoom, search, page navigation), and delete a book to free a slot. The 3-book limit is enforced server-side, files are stored in the app database so they survive restarts and redeployments, and every upload/delete is written to the audit log.
+- **Superadmin Console (`admin0` only)** — named leadership directory, role changes, password resets, a What-if Lab for sandboxing scoring weights and confidence gates on the 23 held-out cases, a Code & Example Studio (read-only source viewer, live approved-example authoring, raw-signal test runner, and a live Custom Rules Editor that rebuilds the engine), full feedback/audit exports, and rejected-feedback purge.
 
 Authority is enforced in the data layer: `reviewer < admin < superadmin`. Only `admin0` can be a superadmin, cannot be disabled or demoted, and is the only account allowed to change roles, reset other passwords, export all data, or purge records. Legacy accounts are migrated to this hierarchy once at startup without overwriting later deliberate role changes.
+
+A fixed left rail switches between Control Room sections on desktop; native tabs remain for narrow screens and keyboard navigation.
 
 The What-if Lab is ephemeral: it builds a temporary matcher with the chosen weights and confidence gates, reports the result, and never changes the production defaults, the live cached engine, or stored feedback.
 
